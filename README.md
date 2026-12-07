@@ -125,7 +125,6 @@ DATABASE_URL=postgresql://monitor:monitor@postgres:5432/monitor?schema=public
 REDIS_URL=redis://redis:6379
 SITES_ENDPOINT_URL=https://votre-endpoint/sites.json
 MONITOR_TOKEN=remplacer-par-un-token-long
-API_TOKEN=remplacer-par-un-autre-token-long
 ADMIN_ALERT_EMAIL=admin@example.com
 ```
 
@@ -184,6 +183,37 @@ Dans un second terminal :
 npm run start:worker
 ```
 
+## Création du premier administrateur
+
+La migration crée une organisation `legacy-default` et rattache à celle-ci les
+sites déjà enregistrés. Après avoir appliqué les migrations, généré le client
+Prisma et compilé le projet, créez son premier propriétaire depuis un terminal
+PowerShell. Pour que la commande s’exécute depuis l’hôte, `DATABASE_URL` doit
+pointer vers une base accessible depuis cet hôte :
+
+```powershell
+$env:BOOTSTRAP_ADMIN_EMAIL = Read-Host "Courriel administrateur"
+$securePassword = Read-Host "Mot de passe (12 caractères minimum)" -AsSecureString
+$passwordPointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($securePassword)
+try {
+  $env:BOOTSTRAP_ADMIN_PASSWORD = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($passwordPointer)
+  npm run admin:create
+} finally {
+  [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($passwordPointer)
+  Remove-Item Env:BOOTSTRAP_ADMIN_EMAIL -ErrorAction SilentlyContinue
+  Remove-Item Env:BOOTSTRAP_ADMIN_PASSWORD -ErrorAction SilentlyContinue
+}
+```
+
+Cette commande échoue si un propriétaire existe déjà ou si l’adresse est déjà
+utilisée. Le mot de passe n’est pas écrit dans le dépôt ni dans `.env`.
+
+Les routes d’authentification disponibles sont `POST /api/v1/auth/login`,
+`GET /api/v1/auth/me` et `POST /api/v1/auth/logout`. La session est placée dans
+un cookie `HttpOnly`. Configurez `CORS_ORIGINS` avec les origines exactes du
+frontend ; la valeur `*` désactive le CORS et ne convient pas à une interface
+hébergée sur une autre origine.
+
 Commandes utiles :
 
 ```powershell
@@ -193,22 +223,82 @@ npm run build
 npm test
 ```
 
-## Résultats et limites actuelles
+## API v1
 
-Le endpoint actuellement disponible est :
+Les endpoints actuellement disponibles sont :
 
 ```text
 GET /health
+POST /api/v1/auth/login
+GET /api/v1/auth/me
+POST /api/v1/auth/logout
+GET /api/v1/dashboard
+GET|POST /api/v1/sites
+GET|PATCH|DELETE /api/v1/sites/:siteId
+GET /api/v1/sites/:siteId/checks
+GET /api/v1/checks
+GET /api/v1/checks/:checkId
+GET /api/v1/incidents
+GET /api/v1/incidents/:incidentId
+POST /api/v1/incidents/:incidentId/resolve
+GET|POST /api/v1/rules
+GET|PATCH|DELETE /api/v1/rules/:ruleId
+GET|PATCH /api/v1/organization
+POST /api/v1/organizations
+GET|POST /api/v1/members
+PATCH|DELETE /api/v1/members/:membershipId
+POST /api/v1/runs/site
+POST /api/v1/runs/batch
+GET /api/v1/runs
+GET /api/v1/runs/:runId
 ```
 
-Il vérifie la connexion à PostgreSQL et Redis et renvoie un état `ok` ou
-`error`.
+`/health` vérifie la connexion à PostgreSQL et Redis. Les autres routes
+requièrent une session. Swagger UI est exposé sur `/api/v1/docs` et le document
+OpenAPI JSON sur `/api/v1/docs-json`.
+
+Les listes acceptent `page` (1 par défaut), `pageSize` (25 par défaut, maximum
+100) et renvoient `data` et `pagination`. Les sites, règles, membres, contrôles,
+incidents et exécutions sont limités à l’organisation de la session. Le rôle
+`VIEWER` est en lecture seule ; `OPERATOR` peut modifier les sites, résoudre
+les incidents et lancer des contrôles ; les règles et membres sont réservés à
+`ADMIN`/`OWNER`. La création d’organisation est réservée au `OWNER`.
+
+`DELETE /sites/:siteId` désactive le suivi sans effacer l’historique.
+Les contrôles sont en lecture seule. La résolution d’incident est une action
+explicite. Les lancements manuels requièrent un en-tête `Idempotency-Key`
+unique par organisation (8 à 128 caractères autorisés) ; une répétition
+renvoie la même exécution. La migration `0003_manual_run_idempotency` ajoute
+cette contrainte. Un lancement renvoie une exécution `QUEUED` et ajoute les
+jobs à BullMQ ; son avancement dépend du worker et n’est pas à présenter comme
+terminé tant que le worker ne l’a pas confirmé.
+
+## Résultats et limites actuelles
+
+L’API fournit maintenant les premiers contrats CRUD et de consultation. Les
+règles sont stockées par organisation, mais le worker applique encore les
+règles du fichier `rules/error-rules.json` jusqu’à l’étape 4. Le suivi fin de
+l’avancement des exécutions manuelles et leur intégration complète au worker
+restent à terminer et valider.
 
 Les résultats sont enregistrés dans PostgreSQL (`Site`, `Check`, `Incident`).
-La seule route HTTP actuelle reste `GET /health` : il n'existe pas encore de
-tableau de bord ni de routes REST pour consulter les contrôles. Le juge IA et
-la calibration automatique du bruit ne sont pas encore branchés au cycle du
-worker.
+Le juge IA et la calibration automatique du bruit ne sont pas encore branchés
+au cycle du worker.
+
+## Fondations SaaS terminées
+
+- Les organisations, utilisateurs, appartenances, sessions et rôles sont
+  enregistrés dans Prisma et protégés par la migration `0002_saas_auth`.
+- Les sessions sont liées à une seule organisation au moment de la connexion.
+  Les identifiants d’organisation fournis par le client ne remplacent jamais
+  l’organisation validée dans la session.
+- Les ressources sont reliées aux organisations : les sites par relation
+  directe, les contrôles et incidents par leur site, les règles par leur
+  organisation et les exécutions manuelles par leur organisation.
+- Les tâches d’inspection BullMQ transportent l’organisation du site et
+  vérifient cette organisation avant tout contrôle.
+- Les helpers tenant centralisent les clauses de requête pour les sites,
+  contrôles, incidents et règles.
 
 ## Sécurité et limites
 

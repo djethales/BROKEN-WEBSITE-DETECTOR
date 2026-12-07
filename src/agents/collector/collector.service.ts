@@ -16,14 +16,37 @@ export class CollectorService {
   async sync(): Promise<{ upserted: number; disabled: number; skipped: number }> {
     const payload = await this.fetchPayload();
     const mapped = mapPayload(payload, this.env.SITES_FIELD_MAP);
+    if (mapped.sites.length === 0) {
+      this.logger.error('Endpoint de sites vide ou illisible : aucun site désactivé');
+      return { upserted: 0, disabled: 0, skipped: mapped.skipped.length };
+    }
+
+    const organizations = await this.prisma.organization.findMany({
+      where: { isActive: true },
+      select: { id: true },
+    });
+    const totals = { upserted: 0, disabled: 0, skipped: mapped.skipped.length };
+    for (const organization of organizations) {
+      const result = await this.syncOrganization(organization.id, mapped);
+      totals.upserted += result.upserted;
+      totals.disabled += result.disabled;
+    }
+    this.logger.log(
+      totals,
+      'sites synchronisés',
+    );
+    return totals;
+  }
+
+  private async syncOrganization(
+    organizationId: string,
+    mapped: ReturnType<typeof mapPayload>,
+  ): Promise<{ upserted: number; disabled: number }> {
     const existing = await this.prisma.site.findMany({
+      where: { organizationId },
       select: { id: true, externalId: true, currentState: true, consecutiveFailures: true },
     });
     const plan = planSync(existing, mapped.sites, this.env.SOURCE_STATUS_MAP, mapped.skipped);
-    if (mapped.sites.length === 0) {
-      this.logger.error('Endpoint de sites vide ou illisible : aucun site désactivé');
-      return { upserted: 0, disabled: 0, skipped: plan.skipped.length };
-    }
 
     for (const item of plan.upserts) {
       const site = item.incoming;
@@ -42,9 +65,15 @@ export class CollectorService {
         : {};
       const schedulePatch = item.resetSchedule ? { nextCheckAt: new Date() } : {};
       await this.prisma.site.upsert({
-        where: { externalId: site.externalId },
+        where: {
+          organizationId_externalId: {
+            organizationId,
+            externalId: site.externalId,
+          },
+        },
         create: {
           externalId: site.externalId,
+          organizationId,
           ...shared,
           currentState: item.currentState ?? 'UNKNOWN',
           nextCheckAt: new Date(),
@@ -55,19 +84,14 @@ export class CollectorService {
 
     if (plan.disableExternalIds.length > 0) {
       await this.prisma.site.updateMany({
-        where: { externalId: { in: plan.disableExternalIds } },
+        where: {
+          organizationId,
+          externalId: { in: plan.disableExternalIds },
+        },
         data: { monitoringEnabled: false },
       });
     }
-    this.logger.log(
-      { upserted: plan.upserts.length, disabled: plan.disableExternalIds.length, skipped: plan.skipped.length },
-      'sites synchronisés',
-    );
-    return {
-      upserted: plan.upserts.length,
-      disabled: plan.disableExternalIds.length,
-      skipped: plan.skipped.length,
-    };
+    return { upserted: plan.upserts.length, disabled: plan.disableExternalIds.length };
   }
 
   private async fetchPayload(): Promise<unknown> {

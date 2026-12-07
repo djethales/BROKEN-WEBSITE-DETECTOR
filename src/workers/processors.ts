@@ -22,6 +22,7 @@ import type { Job, Queue } from 'bullmq';
 
 interface InspectJobData {
   siteId: string;
+  organizationId: string;
 }
 
 interface NotificationJobData {
@@ -80,13 +81,16 @@ export class InspectionProcessor extends WorkerHost {
   }
 
   async process(job: Job<InspectJobData>): Promise<{ checkId?: string; skipped?: boolean }> {
-    if (job.name !== 'inspect-site' || !job.data?.siteId) {
+    if (job.name !== 'inspect-site' || !job.data?.siteId || !job.data.organizationId) {
       throw new Error('Données de job d’inspection invalides');
     }
 
     const site = await this.prisma.site.findUnique({
-      where: { id: job.data.siteId },
-      select: { id: true, url: true, monitoringEnabled: true, currentState: true },
+      where: {
+        id: job.data.siteId,
+        organizationId: job.data.organizationId,
+      },
+      select: { id: true, organizationId: true, url: true, monitoringEnabled: true, currentState: true },
     });
     if (!site || !site.monitoringEnabled || site.currentState === 'MAINTENANCE') {
       return { skipped: true };

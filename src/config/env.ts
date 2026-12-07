@@ -98,7 +98,27 @@ export const envSchema = z.object({
   NODE_ENV: z.string().optional().default('development'),
   PORT: intEnv(3000, 1),
   LOG_LEVEL: z.string().optional().default('info'),
-  CORS_ORIGINS: z.string().optional().default('*'),
+  CORS_ORIGINS: z
+    .string()
+    .optional()
+    .default('http://localhost:5173')
+    .transform((value) =>
+      value === '*' ? value : value.split(',').map((part) => part.trim()).join(','),
+    )
+    .refine(
+      (value) =>
+        value === '*' ||
+        value.split(',').every((part) => {
+          const origin = part;
+          try {
+            const parsed = new URL(origin);
+            return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.origin === origin;
+          } catch {
+            return false;
+          }
+        }),
+      'CORS_ORIGINS doit contenir des origines HTTP(S) exactes séparées par des virgules',
+    ),
   DASHBOARD_BASE_URL: z.string().optional().default('http://localhost:5173'),
   DATABASE_URL: z.string().min(1),
   REDIS_URL: z.string().min(1),
@@ -172,7 +192,7 @@ export const envSchema = z.object({
   MAIL_API_KEY: z.string().optional().default(''),
   MAIL_FROM: z.string().optional().default('monitor@localhost'),
   ADMIN_ALERT_EMAIL: z.string().email(),
-  API_TOKEN: z.string().min(16),
+  AUTH_SESSION_TTL_HOURS: intEnv(12, 1).pipe(z.number().max(720)),
   BATCH_SIZE: intEnv(10, 1),
   BATCH_INTERVAL_CRON: z.string().optional().default('* * * * *'),
   SYNC_INTERVAL_CRON: z.string().optional().default('0 * * * *'),

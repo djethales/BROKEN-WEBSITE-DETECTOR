@@ -50,15 +50,15 @@ export class MonitoringScheduler implements OnModuleInit {
       },
       orderBy: [{ nextCheckAt: 'asc' }, { id: 'asc' }],
       take: this.env.BATCH_SIZE,
-      select: { id: true },
+      select: { id: true, organizationId: true },
     });
 
     const result = await dispatchDueSites(sites, {
       getJob: (jobId) => this.inspectQueue.getJob(jobId),
-      add: (jobId, siteId) =>
+      add: (jobId, siteId, organizationId) =>
         this.inspectQueue.add(
           'inspect-site',
-          { siteId },
+          { siteId, organizationId },
           { ...defaultJobOptions, jobId },
         ),
     });

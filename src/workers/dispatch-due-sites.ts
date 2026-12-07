@@ -1,5 +1,6 @@
 export interface DueSite {
   id: string;
+  organizationId: string;
 }
 
 interface ExistingInspectionJob {
@@ -9,7 +10,7 @@ interface ExistingInspectionJob {
 
 interface InspectionQueueAdapter {
   getJob(jobId: string): Promise<ExistingInspectionJob | undefined>;
-  add(jobId: string, siteId: string): Promise<unknown>;
+  add(jobId: string, siteId: string, organizationId: string): Promise<unknown>;
 }
 
 export async function dispatchDueSites(
@@ -30,7 +31,7 @@ export async function dispatchDueSites(
       await existing.remove();
     }
 
-    await queue.add(jobId, site.id);
+    await queue.add(jobId, site.id, site.organizationId);
     queued += 1;
   }
   return { queued, skipped };

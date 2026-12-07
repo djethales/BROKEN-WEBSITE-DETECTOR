@@ -14,6 +14,7 @@
     "start:worker:dev": "tsx watch src/main.worker.ts",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate deploy",
+    "admin:create": "node dist/cli/create-admin.js",
     "test": "jest --runInBand --passWithNoTests",
     "test:unit": "jest --runInBand --testPathPattern=test/unit",
     "test:integration": "jest --runInBand --testPathPattern=test/integration",

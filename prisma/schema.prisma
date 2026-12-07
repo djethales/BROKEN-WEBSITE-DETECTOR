@@ -38,31 +38,130 @@ enum IncidentType {
   OTHER
 }
 
-model Site {
-  id                   String     @id @default(cuid())
-  externalId           String     @unique
-  name                 String
-  url                  String
-  clientName           String?
-  sourceStatus         String
-  metadata             Json       @default("{}")
-  monitoringEnabled    Boolean    @default(true)
-  criticality          Int        @default(0)
-  alertEmails          String[]   @default([])
-  currentState         SiteState  @default(UNKNOWN)
-  stateSince           DateTime   @default(now())
-  stateReason          String?
-  consecutiveFailures  Int        @default(0)
-  noiseCalibratedAt    DateTime?
-  lastCheckedAt        DateTime?
-  nextCheckAt          DateTime   @default(now())
-  createdAt            DateTime   @default(now())
-  updatedAt            DateTime   @updatedAt
-  checks               Check[]
-  incidents            Incident[]
-  noise                KnownNoise[]
+enum MembershipRole {
+  OWNER
+  ADMIN
+  OPERATOR
+  VIEWER
+}
 
+enum ManualRunKind {
+  SITE
+  BATCH
+}
+
+enum ManualRunStatus {
+  QUEUED
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+model Organization {
+  id          String       @id @default(cuid())
+  name        String
+  slug        String       @unique
+  isActive    Boolean      @default(true)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  memberships Membership[]
+  sites       Site[]
+  rules       ErrorRule[]
+  manualRuns  ManualRun[]
+}
+
+model User {
+  id           String       @id @default(cuid())
+  email        String       @unique
+  passwordHash String
+  isActive     Boolean      @default(true)
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  memberships  Membership[]
+}
+
+model Membership {
+  id             String         @id @default(cuid())
+  organizationId String
+  userId         String
+  role           MembershipRole @default(VIEWER)
+  createdAt      DateTime       @default(now())
+  organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  user           User           @relation(fields: [userId], references: [id], onDelete: Restrict)
+  sessions       Session[]
+  manualRuns     ManualRun[]
+
+  @@unique([organizationId, userId])
+  @@unique([id, organizationId])
+  @@index([userId])
+}
+
+model Session {
+  id           String     @id @default(cuid())
+  membershipId String
+  tokenHash    String     @unique
+  createdAt    DateTime   @default(now())
+  expiresAt    DateTime
+  revokedAt    DateTime?
+  membership   Membership @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+
+  @@index([membershipId, expiresAt])
+}
+
+model Site {
+  id                  String       @id @default(cuid())
+  externalId          String
+  organizationId      String
+  name                String
+  url                 String
+  clientName          String?
+  sourceStatus        String
+  metadata            Json         @default("{}")
+  monitoringEnabled   Boolean      @default(true)
+  criticality         Int          @default(0)
+  alertEmails         String[]     @default([])
+  currentState        SiteState    @default(UNKNOWN)
+  stateSince          DateTime     @default(now())
+  stateReason         String?
+  consecutiveFailures Int          @default(0)
+  noiseCalibratedAt   DateTime?
+  lastCheckedAt       DateTime?
+  nextCheckAt         DateTime     @default(now())
+  createdAt           DateTime     @default(now())
+  updatedAt           DateTime     @updatedAt
+  organization        Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  checks              Check[]
+  incidents           Incident[]
+  noise               KnownNoise[]
+
+  @@unique([organizationId, externalId])
+  @@index([organizationId, monitoringEnabled])
   @@index([nextCheckAt, monitoringEnabled])
+}
+
+model ErrorRule {
+  id             String        @id @default(cuid())
+  organizationId String
+  ruleId         String
+  description    String
+  source         String
+  resourceType   String?
+  urlMatch       String?
+  textMatch      String?
+  statusMatch    String?
+  firstPartyOnly Boolean?
+  minCount       Int?
+  domCheck       String?
+  verdict        String
+  incidentType   IncidentType?
+  isActive       Boolean       @default(true)
+  isBuiltIn      Boolean       @default(false)
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+
+  @@unique([organizationId, ruleId])
+  @@index([organizationId, isActive])
 }
 
 model KnownNoise {
@@ -81,23 +180,23 @@ model KnownNoise {
 }
 
 model Check {
-  id               String         @id @default(cuid())
-  siteId           String
-  viewport         String
-  startedAt        DateTime       @default(now())
-  durationMs       Int
-  navigation       Json
-  entries          Json
-  dom              Json
-  matchedRules     Json           @default("[]")
-  verdict          Verdict?
-  verdictSource    VerdictSource?
-  incidentType     IncidentType?
-  reason           String?
-  judgeSuggestion  Json?
-  site             Site           @relation(fields: [siteId], references: [id], onDelete: Cascade)
-  firstIncidents   Incident[]     @relation("IncidentFirstCheck")
-  lastIncidents    Incident[]     @relation("IncidentLastCheck")
+  id              String         @id @default(cuid())
+  siteId          String
+  viewport        String
+  startedAt       DateTime       @default(now())
+  durationMs      Int
+  navigation      Json
+  entries         Json
+  dom             Json
+  matchedRules    Json           @default("[]")
+  verdict         Verdict?
+  verdictSource   VerdictSource?
+  incidentType    IncidentType?
+  reason          String?
+  judgeSuggestion Json?
+  site            Site           @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  firstIncidents  Incident[]     @relation("IncidentFirstCheck")
+  lastIncidents   Incident[]     @relation("IncidentLastCheck")
 
   @@index([siteId, startedAt])
 }
@@ -135,4 +234,27 @@ model CycleRun {
   sitesQueued Int       @default(0)
 
   @@index([kind, startedAt])
+}
+
+model ManualRun {
+  id                      String          @id @default(cuid())
+  organizationId          String
+  requestedByMembershipId String
+  kind                    ManualRunKind
+  status                  ManualRunStatus @default(QUEUED)
+  idempotencyKey          String?
+  siteIds                 String[]        @default([])
+  totalSites              Int             @default(0)
+  completedSites          Int             @default(0)
+  failedSites             Int             @default(0)
+  error                   String?
+  createdAt               DateTime        @default(now())
+  startedAt               DateTime?
+  finishedAt              DateTime?
+  organization            Organization    @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  requestedBy             Membership      @relation(fields: [requestedByMembershipId, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@index([organizationId, createdAt])
+  @@index([status, createdAt])
+  @@unique([organizationId, idempotencyKey])
 }

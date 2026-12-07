@@ -10,9 +10,19 @@ import { BrowserService } from './agents/inspector/browser.service';
 import { InspectorService } from './agents/inspector/inspector.service';
 import { StateMachineService } from './orchestrator/state-machine.service';
 import { HealthController } from './health.controller';
+import { AuthModule } from './auth/auth.module';
+import { ApiModule } from './api/api.module';
 
 @Module({
-  imports: [AppConfigModule, PrismaModule, RedisModule, QueueModule, MailModule],
+  imports: [
+    AppConfigModule,
+    PrismaModule,
+    RedisModule,
+    QueueModule,
+    MailModule,
+    AuthModule,
+    ApiModule,
+  ],
   controllers: [HealthController],
   providers: [
     RulesService,

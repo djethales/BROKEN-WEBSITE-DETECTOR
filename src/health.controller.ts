@@ -3,6 +3,7 @@ import Redis from 'ioredis';
 import { ENV, type Env } from './config/env';
 import { PrismaService } from './prisma/prisma.module';
 import { REDIS } from './redis/redis.module';
+import { Public } from './auth/public.decorator';
 
 interface DependencyHealth {
   ok: boolean;
@@ -17,6 +18,7 @@ export class HealthController {
     @Inject(REDIS) private readonly redis: Redis,
   ) {}
 
+  @Public()
   @Get()
   async getHealth(): Promise<Record<string, unknown>> {
     const [database, redis] = await Promise.all([

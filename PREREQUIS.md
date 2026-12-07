@@ -22,7 +22,6 @@ Modifier au minimum :
 
 ```env
 MONITOR_TOKEN=une-valeur-secrete-longue
-API_TOKEN=une-autre-valeur-secrete-longue
 SITES_ENDPOINT_URL=https://votre-endpoint/sites.json
 ADMIN_ALERT_EMAIL=votre-email@example.com
 ```
@@ -78,9 +77,8 @@ npm run start:worker
    impérativement en production.
 2. PostgreSQL utilise actuellement `monitor/monitor` dans
    `docker-compose.yml`. Changer ces identifiants pour un déploiement public.
-3. L'API est encore limitée : le endpoint principal disponible est `/health`.
-   L'authentification `API_TOKEN` et les routes REST complètes restent à
-   implémenter dans les phases suivantes.
+3. L'API fournit `/health` et les routes de session sous `/api/v1/auth`.
+   Les routes CRUD métier restent à implémenter dans les phases suivantes.
 4. `X-Monitor-Token` ne doit être envoyé qu'aux domaines first-party. Ne jamais
    partager ce token et utiliser HTTPS.
 5. Le worker Playwright peut consommer beaucoup de mémoire. Prévoir au moins
