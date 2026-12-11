@@ -28,10 +28,12 @@ import {
   PaginationDto,
   RuleQueryDto,
   SiteQueryDto,
+  SiteUrlInputDto,
   UpdateMemberDto,
   UpdateOrganizationDto,
   UpdateRuleDto,
   UpdateSiteDto,
+  UpdateSiteUrlDto,
 } from './api.dto';
 import { ApiService } from './api.service';
 
@@ -81,6 +83,57 @@ export class ApiController {
   @HttpCode(200)
   deactivateSite(@CurrentUser() user: AuthenticatedUser, @Param('siteId') siteId: string) {
     return this.api.deactivateSite(user, siteId);
+  }
+
+  @Get('sites/:siteId/urls')
+  @ApiOperation({ summary: 'Pages du site, actives et désactivées (la principale en premier)' })
+  listSiteUrls(@CurrentUser() user: AuthenticatedUser, @Param('siteId') siteId: string) {
+    return this.api.listSiteUrls(user, siteId);
+  }
+
+  @Post('sites/:siteId/urls')
+  @Roles(...WRITE_ROLES)
+  @ApiOperation({
+    summary: 'Ajouter une page au site',
+    description:
+      'Même hôte exact que l’URL principale, dans la limite maxUrlsPerSite de l’organisation. ' +
+      'La page est d’origine MANUAL : la synchronisation ne la modifie jamais.',
+  })
+  addSiteUrl(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('siteId') siteId: string,
+    @Body() dto: SiteUrlInputDto,
+  ) {
+    return this.api.addSiteUrl(user, siteId, dto);
+  }
+
+  @Patch('sites/:siteId/urls/:siteUrlId')
+  @Roles(...WRITE_ROLES)
+  @ApiOperation({
+    summary: 'Modifier le libellé ou réactiver/désactiver une page',
+    description:
+      'Une page secondaire modifiée à la main passe en origine MANUAL. ' +
+      'La page principale ne peut pas être désactivée.',
+  })
+  updateSiteUrl(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('siteId') siteId: string,
+    @Param('siteUrlId') siteUrlId: string,
+    @Body() dto: UpdateSiteUrlDto,
+  ) {
+    return this.api.updateSiteUrl(user, siteId, siteUrlId, dto);
+  }
+
+  @Delete('sites/:siteId/urls/:siteUrlId')
+  @Roles(...WRITE_ROLES)
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Désactiver une page (jamais supprimée)' })
+  deactivateSiteUrl(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('siteId') siteId: string,
+    @Param('siteUrlId') siteUrlId: string,
+  ) {
+    return this.api.deactivateSiteUrl(user, siteId, siteUrlId);
   }
 
   @Get('sites/:siteId/checks')
@@ -165,6 +218,7 @@ export class ApiController {
 
   @Patch('organization')
   @Roles(...ADMIN_ROLES)
+  @ApiOperation({ summary: 'Modifier le nom ou la limite de pages par site (maxUrlsPerSite)' })
   updateOrganization(
     @CurrentUser() user: AuthenticatedUser,
     @Body() dto: UpdateOrganizationDto,

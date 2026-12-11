@@ -1,6 +1,6 @@
 # Décision : plusieurs URL par site
 
-Statut : validé le 2026-12-11 — implémentation non commencée.
+Statut : validé le 2026-12-11 — étapes 1, 2 et 3 faites (non commitées).
 
 ## Décisions
 - L'endpoint source peut fournir plusieurs URL par site : nouveau champ `urls`
@@ -38,8 +38,32 @@ Statut : validé le 2026-12-11 — implémentation non commencée.
 - Limite abaissée : rien n'est désactivé, les nouveaux ajouts sont bloqués.
 
 ## Étapes
-1. [ ] Modèle et worker : migration 0004, inspection par page, état agrégé,
+1. [x] Modèle et worker : migration 0004, inspection par page, état agrégé,
    `IncidentPage`, compteurs de runs manuels, tests.
-2. [ ] Collector : champ `urls`, même hôte, limite, origine `SYNC/MANUAL`, tests.
-3. [ ] API, mails et Swagger : routes `/sites/:id/urls`, `maxUrlsPerSite`, mails
+   - Code : `src/orchestrator/aggregate.ts` (état agrégé, plan d'incident),
+     `src/sites/site-urls.ts` (même hôte, page principale, désactivation),
+     `src/workers/manual-run-progress.ts`, `state-machine.service.ts`.
+   - Précisions : sortie de maintenance → pages en UNKNOWN ; un incident sans
+     page touchée est clos par la prochaine page saine ; runs créés avant la
+     migration : total = GREATEST(totalPages, totalSites) ; page ignorée
+     (désactivée/maintenance) comptée « terminée ».
+   - Collector et API maintiennent déjà la page principale (création, changement
+     d'URL) ; runs manuels = un job par page active.
+2. [x] Collector : champ `urls`, même hôte, limite, origine `SYNC/MANUAL`, tests.
+   - Code : `mapSourceUrls` (`field-map.ts`), `planSecondaryPages` /
+     `syncSecondaryUrls` (`site-urls.ts`), `collector.service.ts`.
+   - La limite compte la page principale et les pages MANUAL actives. Une page
+     SYNC réactivée repart en UNKNOWN. Le libellé suit la source.
+   - Comparaison d'URL normalisée (`urlKey`) : pas de doublon si seule la casse
+     de l'hôte change.
+3. [x] API, mails et Swagger : routes `/sites/:id/urls`, `maxUrlsPerSite`, mails
    listant les pages, tests de cloisonnement.
+   - Routes : `GET|POST /sites/:siteId/urls`, `PATCH|DELETE /sites/:siteId/urls/:siteUrlId`
+     (désactivation), `POST /sites` avec `urls`, `PATCH /organization` avec
+     `maxUrlsPerSite` (1 à 50). Incidents et contrôles exposent leurs pages.
+   - Une page secondaire modifiée à la main passe en MANUAL. La page principale
+     ne se désactive pas seule. Ajout/réactivation : site verrouillé, même hôte,
+     limite. Désactivation : retrait de l'incident + état du site recalculé.
+   - Résolution manuelle d'un incident : ses pages encore ouvertes sont closes.
+   - État agrégé : une page UNKNOWN (pas encore contrôlée) ne dégrade pas un
+     site déjà connu.

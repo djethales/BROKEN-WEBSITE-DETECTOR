@@ -16,7 +16,9 @@ import {
   MaxLength,
   Min,
   MinLength,
+  ValidateNested,
 } from 'class-validator';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IncidentType, MembershipRole, SiteState, Verdict } from '@prisma/client';
 
 export class PaginationDto {
@@ -53,6 +55,32 @@ export class SiteQueryDto extends PaginationDto {
   monitoringEnabled?: string;
 }
 
+export class SiteUrlInputDto {
+  @ApiProperty({ example: 'https://www.exemple.fr/contact', description: 'Même hôte exact que l’URL principale.' })
+  @IsUrl({ protocols: ['http', 'https'], require_protocol: true })
+  @MaxLength(2048)
+  url!: string;
+
+  @ApiPropertyOptional({ example: 'Contact', maxLength: 120 })
+  @IsOptional()
+  @IsString()
+  @Length(1, 120)
+  label?: string;
+}
+
+export class UpdateSiteUrlDto {
+  @ApiPropertyOptional({ example: 'Contact', nullable: true, description: 'null efface le libellé.' })
+  @IsOptional()
+  @IsString()
+  @Length(1, 120)
+  label?: string | null;
+
+  @ApiPropertyOptional({ description: 'false désactive la page, true la réactive.' })
+  @IsOptional()
+  @IsBoolean()
+  monitoringEnabled?: boolean;
+}
+
 export class CreateSiteDto {
   @IsString()
   @Length(1, 120)
@@ -61,6 +89,17 @@ export class CreateSiteDto {
   @IsUrl({ protocols: ['http', 'https'], require_protocol: true })
   @MaxLength(2048)
   url!: string;
+
+  @ApiPropertyOptional({
+    type: [SiteUrlInputDto],
+    description: 'Pages supplémentaires, dans la limite maxUrlsPerSite de l’organisation.',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(100)
+  @ValidateNested({ each: true })
+  @Type(() => SiteUrlInputDto)
+  urls?: SiteUrlInputDto[];
 
   @IsOptional()
   @IsString()
@@ -271,9 +310,18 @@ export class UpdateRuleDto {
 }
 
 export class UpdateOrganizationDto {
+  @ApiPropertyOptional({ maxLength: 120 })
+  @IsOptional()
   @IsString()
   @Length(1, 120)
-  name!: string;
+  name?: string;
+
+  @ApiPropertyOptional({ minimum: 1, maximum: 50, description: 'Nombre maximal de pages actives par site.' })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(50)
+  maxUrlsPerSite?: number;
 }
 
 export class CreateOrganizationDto {

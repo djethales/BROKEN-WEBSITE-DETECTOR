@@ -17,12 +17,16 @@ import {
   QUEUE_NOTIFY,
   QUEUE_SYNC,
 } from '../queues/queues';
+import { markManualRunStarted, recordManualRunPage } from './manual-run-progress';
 import { MonitoringScheduler } from './monitoring.scheduler';
 import type { Job, Queue } from 'bullmq';
 
 interface InspectJobData {
+  /** Absent pour les anciens jobs « inspect-site » : URL principale du site. */
+  siteUrlId?: string;
   siteId: string;
   organizationId: string;
+  manualRunId?: string;
 }
 
 interface NotificationJobData {
@@ -81,25 +85,59 @@ export class InspectionProcessor extends WorkerHost {
   }
 
   async process(job: Job<InspectJobData>): Promise<{ checkId?: string; skipped?: boolean }> {
-    if (job.name !== 'inspect-site' || !job.data?.siteId || !job.data.organizationId) {
+    const data = job.data;
+    const validName = job.name === 'inspect-url' || job.name === 'inspect-site';
+    if (
+      !validName ||
+      !data?.siteId ||
+      !data.organizationId ||
+      (job.name === 'inspect-url' && !data.siteUrlId)
+    ) {
       throw new Error('Données de job d’inspection invalides');
     }
+    try {
+      if (data.manualRunId) {
+        await markManualRunStarted(this.prisma, data.manualRunId, data.organizationId);
+      }
+      const result = await this.inspectPage(data);
+      await this.recordProgress(data, 'completed');
+      return result;
+    } catch (error) {
+      const attempts = job.opts.attempts ?? 1;
+      if (job.attemptsMade + 1 >= attempts) {
+        await this.recordProgress(data, 'failed');
+      }
+      throw error;
+    }
+  }
 
-    const site = await this.prisma.site.findUnique({
+  private async inspectPage(data: InspectJobData): Promise<{ checkId?: string; skipped?: boolean }> {
+    const page = await this.prisma.siteUrl.findFirst({
       where: {
-        id: job.data.siteId,
-        organizationId: job.data.organizationId,
+        siteId: data.siteId,
+        organizationId: data.organizationId,
+        ...(data.siteUrlId ? { id: data.siteUrlId } : { isPrimary: true }),
       },
-      select: { id: true, organizationId: true, url: true, monitoringEnabled: true, currentState: true },
+      select: {
+        id: true,
+        url: true,
+        monitoringEnabled: true,
+        site: { select: { id: true, monitoringEnabled: true, currentState: true } },
+      },
     });
-    if (!site || !site.monitoringEnabled || site.currentState === 'MAINTENANCE') {
+    if (
+      !page ||
+      !page.monitoringEnabled ||
+      !page.site.monitoringEnabled ||
+      page.site.currentState === 'MAINTENANCE'
+    ) {
       return { skipped: true };
     }
 
     const [inspection, knownNoise] = await Promise.all([
-      this.inspector.inspect(site.url),
+      this.inspector.inspect(page.url),
       this.prisma.knownNoise.findMany({
-        where: { siteId: site.id, isActive: true },
+        where: { siteId: page.site.id, isActive: true },
         select: { signature: true },
       }),
     ]);
@@ -119,7 +157,8 @@ export class InspectionProcessor extends WorkerHost {
     const analysis = mergeAnalyses(analyses);
     const check = await this.prisma.check.create({
       data: {
-        siteId: site.id,
+        siteId: page.site.id,
+        siteUrlId: page.id,
         viewport: inspection.captures.map((capture) => capture.viewport).join(','),
         durationMs: inspection.durationMs,
         navigation: toJson(
@@ -150,10 +189,25 @@ export class InspectionProcessor extends WorkerHost {
 
     await this.stateMachine.apply(check.id);
     this.logger.log(
-      { siteId: site.id, checkId: check.id, verdict: analysis.verdict },
+      { siteId: page.site.id, siteUrlId: page.id, checkId: check.id, verdict: analysis.verdict },
       'contrôle terminé',
     );
     return { checkId: check.id };
+  }
+
+  /** La progression ne doit jamais relancer une inspection déjà faite. */
+  private async recordProgress(data: InspectJobData, outcome: 'completed' | 'failed'): Promise<void> {
+    if (!data.manualRunId) {
+      return;
+    }
+    try {
+      await recordManualRunPage(this.prisma, data.manualRunId, data.organizationId, outcome);
+    } catch (error) {
+      this.logger.error(
+        { manualRunId: data.manualRunId, error: String(error) },
+        'progression de l’exécution manuelle non enregistrée',
+      );
+    }
   }
 }
 
@@ -179,7 +233,14 @@ export class NotificationProcessor extends WorkerHost {
     }
     const incident = await this.prisma.incident.findUnique({
       where: { id: job.data.incidentId },
-      include: { site: true, lastCheck: true },
+      include: {
+        site: true,
+        lastCheck: true,
+        pages: {
+          orderBy: { openedAt: 'asc' },
+          include: { siteUrl: { select: { url: true, label: true } } },
+        },
+      },
     });
     if (!incident) {
       throw new Error(`Incident introuvable : ${job.data.incidentId}`);
@@ -191,13 +252,21 @@ export class NotificationProcessor extends WorkerHost {
     const resolved = job.data.kind === 'resolve';
     const check = incident.lastCheck;
     const incidentType: IncidentType = incident.type;
+    const pageLines = incident.pages.length
+      ? incident.pages.map((page) => {
+          const label = page.siteUrl.label ? ` (${page.siteUrl.label})` : '';
+          const status = page.resolvedAt ? 'rétablie' : 'en panne';
+          return `- ${page.siteUrl.url}${label} : ${INCIDENT_LABELS[page.type]}, ${status}`;
+        })
+      : [`- ${incident.site.url}`];
     await this.mail.send({
       to: recipients,
       subject: `[Monitor] ${resolved ? 'Site rétabli' : 'Incident'} : ${incident.site.name}`,
       text: [
         `Site : ${incident.site.name}`,
-        `URL : ${incident.site.url}`,
         `Incident : ${INCIDENT_LABELS[incidentType]}`,
+        `Pages touchées :`,
+        ...pageLines,
         `État : ${resolved ? 'résolu' : 'ouvert'}`,
         `Détail : ${check.reason ?? 'Aucun détail disponible.'}`,
         `Date du contrôle : ${check.startedAt.toISOString()}`,

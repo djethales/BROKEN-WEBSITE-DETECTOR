@@ -21,6 +21,16 @@ Le collecteur appelle `SITES_ENDPOINT_URL` et lit la liste JSON selon
 `SITES_FIELD_MAP`. Chaque site est créé ou mis à jour avec son identifiant
 externe. Un site absent du dernier retour est désactivé, mais jamais supprimé.
 
+Un site peut avoir plusieurs pages : `url` est la page principale et le champ
+facultatif `urls` liste les pages supplémentaires, sous forme de chaînes ou
+d'objets `{ "url": "…", "label": "…" }`. Seules les pages du même hôte exact
+que la page principale sont acceptées (`www.ex.com/contact` pour
+`www.ex.com`, mais pas `ex.com` ni `shop.ex.com`). Le nombre de pages actives
+par site est limité par le réglage `maxUrlsPerSite` de l'organisation
+(10 par défaut) : les pages en trop sont ignorées et signalées dans les logs.
+Une page de la source qui disparaît est désactivée ; les pages ajoutées à la
+main ne sont jamais modifiées par la synchronisation.
+
 Les statuts source sont traduits par `SOURCE_STATUS_MAP`. Un site en
 maintenance ou suspendu devient `MAINTENANCE` et n'est pas contrôlé.
 
@@ -235,6 +245,8 @@ POST /api/v1/auth/logout
 GET /api/v1/dashboard
 GET|POST /api/v1/sites
 GET|PATCH|DELETE /api/v1/sites/:siteId
+GET|POST /api/v1/sites/:siteId/urls
+PATCH|DELETE /api/v1/sites/:siteId/urls/:siteUrlId
 GET /api/v1/sites/:siteId/checks
 GET /api/v1/checks
 GET /api/v1/checks/:checkId
@@ -265,6 +277,19 @@ les incidents et lancer des contrôles ; les règles et membres sont réservés 
 `ADMIN`/`OWNER`. La création d’organisation est réservée au `OWNER`.
 
 `DELETE /sites/:siteId` désactive le suivi sans effacer l’historique.
+
+Un site a une ou plusieurs pages (`/sites/:siteId/urls`), toutes sur le même
+hôte exact que son URL principale et dans la limite `maxUrlsPerSite` de
+l’organisation (`PATCH /organization`, 10 par défaut). `POST /sites` accepte
+un champ `urls` pour créer les pages supplémentaires en même temps. La page
+principale se change par `PATCH /sites/:siteId` (`url`) et ne peut pas être
+désactivée seule. `DELETE /sites/:siteId/urls/:siteUrlId` désactive une page
+sans la supprimer ; une page modifiée à la main passe en origine `MANUAL` et
+n’est plus modifiée par la synchronisation. Chaque page est inspectée
+séparément ; l’état du site est le pire état de ses pages déjà contrôlées et
+un seul incident par site liste les pages touchées (`pages`). Une exécution
+manuelle inspecte toutes les pages actives des sites choisis et suit son
+avancement par page (`totalPages`, `completedPages`, `failedPages`).
 Les contrôles sont en lecture seule. La résolution d’incident est une action
 explicite. Les lancements manuels requièrent un en-tête `Idempotency-Key`
 unique par organisation (8 à 128 caractères autorisés) ; une répétition

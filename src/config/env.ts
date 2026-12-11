@@ -60,6 +60,8 @@ export const fieldMapSchema = z.object({
   externalId: z.string().min(1),
   name: z.string().min(1),
   url: z.string().min(1),
+  /** Pages supplémentaires : ["https://…"] ou [{ "url": "…", "label": "…" }]. */
+  urls: z.string().optional(),
   sourceStatus: z.string().min(1),
   clientName: z.string().optional(),
   alertEmails: z.string().optional(),
@@ -81,6 +83,7 @@ const DEFAULT_FIELD_MAP: FieldMap = {
   externalId: 'id',
   name: 'name',
   url: 'url',
+  urls: 'urls',
   sourceStatus: 'status',
   clientName: 'client',
   alertEmails: 'contactEmail',

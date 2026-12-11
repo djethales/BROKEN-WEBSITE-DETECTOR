@@ -9,7 +9,7 @@ import {
   QUEUE_INSPECT,
   QUEUE_SYNC,
 } from '../queues/queues';
-import { dispatchDueSites } from './dispatch-due-sites';
+import { dispatchDuePages } from './dispatch-due-sites';
 
 type SchedulerEnv = Pick<Env, 'SYNC_INTERVAL_CRON' | 'BATCH_INTERVAL_CRON' | 'BATCH_SIZE'>;
 
@@ -42,23 +42,23 @@ export class MonitoringScheduler implements OnModuleInit {
   }
 
   async enqueueDueSites(): Promise<{ queued: number; skipped: number }> {
-    const sites = await this.prisma.site.findMany({
+    const pages = await this.prisma.siteUrl.findMany({
       where: {
         monitoringEnabled: true,
-        currentState: { not: 'MAINTENANCE' },
         nextCheckAt: { lte: new Date() },
+        site: { monitoringEnabled: true, currentState: { not: 'MAINTENANCE' } },
       },
       orderBy: [{ nextCheckAt: 'asc' }, { id: 'asc' }],
       take: this.env.BATCH_SIZE,
-      select: { id: true, organizationId: true },
+      select: { id: true, siteId: true, organizationId: true },
     });
 
-    const result = await dispatchDueSites(sites, {
+    const result = await dispatchDuePages(pages, {
       getJob: (jobId) => this.inspectQueue.getJob(jobId),
-      add: (jobId, siteId, organizationId) =>
+      add: (jobId, page) =>
         this.inspectQueue.add(
-          'inspect-site',
-          { siteId, organizationId },
+          'inspect-url',
+          { siteUrlId: page.id, siteId: page.siteId, organizationId: page.organizationId },
           { ...defaultJobOptions, jobId },
         ),
     });
@@ -67,4 +67,3 @@ export class MonitoringScheduler implements OnModuleInit {
     return result;
   }
 }
-

@@ -21,7 +21,7 @@ jest.mock('../src/prisma/prisma.module', () => ({
 }));
 
 import 'reflect-metadata';
-import { NotFoundException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { ApiService } from '../src/api/api.service';
 import type { AuthenticatedUser } from '../src/auth/auth.types';
 import type { SiteQueryDto } from '../src/api/api.dto';
@@ -81,7 +81,9 @@ describe('ApiService tenant boundaries', () => {
     };
     const prisma = {
       site: {
-        findMany: jest.fn().mockResolvedValue([{ id: 'site-a', organizationId: 'org-a' }]),
+        findMany: jest.fn().mockResolvedValue([
+          { id: 'site-a', name: 'Site A', organizationId: 'org-a', urls: [{ id: 'page-a' }, { id: 'page-b' }] },
+        ]),
       },
       manualRun: {
         findFirst: jest.fn().mockResolvedValue(null),
@@ -95,11 +97,38 @@ describe('ApiService tenant boundaries', () => {
       run,
       alreadyInProgress: false,
     });
+    expect(prisma.manualRun.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ totalSites: 1, totalPages: 2 }),
+      }),
+    );
     expect(addBulk).toHaveBeenCalledWith([
       expect.objectContaining({
-        data: { siteId: 'site-a', organizationId: 'org-a', manualRunId: 'run-a' },
+        name: 'inspect-url',
+        data: { siteUrlId: 'page-a', siteId: 'site-a', organizationId: 'org-a', manualRunId: 'run-a' },
+      }),
+      expect.objectContaining({
+        name: 'inspect-url',
+        data: { siteUrlId: 'page-b', siteId: 'site-a', organizationId: 'org-a', manualRunId: 'run-a' },
       }),
     ]);
+  });
+
+  it('refuses a manual run for a site without active page', async () => {
+    const addBulk = jest.fn();
+    const prisma = {
+      site: {
+        findMany: jest.fn().mockResolvedValue([
+          { id: 'site-a', name: 'Site A', organizationId: 'org-a', urls: [] },
+        ]),
+      },
+    } as unknown as PrismaService;
+    const service = new ApiService(prisma, { addBulk } as unknown as Queue);
+
+    await expect(service.createManualRun(user, ['site-a'], 'request-789')).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+    expect(addBulk).not.toHaveBeenCalled();
   });
 
   it('does not enqueue a site outside the current tenant', async () => {
@@ -126,7 +155,9 @@ describe('ApiService tenant boundaries', () => {
     const addBulk = jest.fn();
     const prisma = {
       site: {
-        findMany: jest.fn().mockResolvedValue([{ id: 'site-a', organizationId: 'org-a' }]),
+        findMany: jest.fn().mockResolvedValue([
+          { id: 'site-a', name: 'Site A', organizationId: 'org-a', urls: [{ id: 'page-a' }, { id: 'page-b' }] },
+        ]),
       },
       manualRun: {
         findFirst: jest.fn().mockResolvedValue(run),

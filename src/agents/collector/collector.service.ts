@@ -1,7 +1,9 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
 import { ENV, type Env } from '../../config/env';
 import { toJson } from '../../common/json';
 import { PrismaService } from '../../prisma/prisma.module';
+import { syncPrimaryUrl, syncSecondaryUrls } from '../../sites/site-urls';
 import { mapPayload, planSync } from './field-map';
 
 @Injectable()
@@ -23,11 +25,11 @@ export class CollectorService {
 
     const organizations = await this.prisma.organization.findMany({
       where: { isActive: true },
-      select: { id: true },
+      select: { id: true, maxUrlsPerSite: true },
     });
     const totals = { upserted: 0, disabled: 0, skipped: mapped.skipped.length };
     for (const organization of organizations) {
-      const result = await this.syncOrganization(organization.id, mapped);
+      const result = await this.syncOrganization(organization, mapped);
       totals.upserted += result.upserted;
       totals.disabled += result.disabled;
     }
@@ -39,9 +41,10 @@ export class CollectorService {
   }
 
   private async syncOrganization(
-    organizationId: string,
+    organization: { id: string; maxUrlsPerSite: number },
     mapped: ReturnType<typeof mapPayload>,
   ): Promise<{ upserted: number; disabled: number }> {
+    const organizationId = organization.id;
     const existing = await this.prisma.site.findMany({
       where: { organizationId },
       select: { id: true, externalId: true, currentState: true, consecutiveFailures: true },
@@ -50,6 +53,12 @@ export class CollectorService {
 
     for (const item of plan.upserts) {
       const site = item.incoming;
+      if (site.rejectedUrls.length > 0) {
+        this.logger.warn(
+          { organizationId, externalId: site.externalId, rejected: site.rejectedUrls },
+          'pages refusées : URL invalide ou hôte différent de l’URL principale',
+        );
+      }
       const shared = {
         name: site.name,
         url: site.url,
@@ -64,21 +73,54 @@ export class CollectorService {
         ? { currentState: item.currentState, stateSince: new Date(), stateReason: null as string | null }
         : {};
       const schedulePatch = item.resetSchedule ? { nextCheckAt: new Date() } : {};
-      await this.prisma.site.upsert({
-        where: {
-          organizationId_externalId: {
-            organizationId,
-            externalId: site.externalId,
+      await this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+        const saved = await tx.site.upsert({
+          where: {
+            organizationId_externalId: {
+              organizationId,
+              externalId: site.externalId,
+            },
           },
-        },
-        create: {
-          externalId: site.externalId,
+          create: {
+            externalId: site.externalId,
+            organizationId,
+            ...shared,
+            currentState: item.currentState ?? 'UNKNOWN',
+            nextCheckAt: new Date(),
+          },
+          update: { ...shared, ...statePatch, ...schedulePatch },
+          select: { id: true },
+        });
+        await syncPrimaryUrl(tx, {
+          siteId: saved.id,
           organizationId,
-          ...shared,
-          currentState: item.currentState ?? 'UNKNOWN',
-          nextCheckAt: new Date(),
-        },
-        update: { ...shared, ...statePatch, ...schedulePatch },
+          url: site.url,
+          origin: 'SYNC',
+        });
+        const pages = await syncSecondaryUrls(tx, {
+          siteId: saved.id,
+          organizationId,
+          urls: site.urls,
+          limit: organization.maxUrlsPerSite,
+        });
+        if (pages.overflow.length > 0) {
+          this.logger.warn(
+            {
+              organizationId,
+              externalId: site.externalId,
+              limit: organization.maxUrlsPerSite,
+              ignored: pages.overflow,
+            },
+            'limite de pages par site atteinte : pages de la source ignorées',
+          );
+        }
+        if (item.resetSchedule) {
+          // Sortie de maintenance : comme le site, les pages repartent en UNKNOWN.
+          await tx.siteUrl.updateMany({
+            where: { siteId: saved.id, organizationId },
+            data: { nextCheckAt: new Date(), currentState: 'UNKNOWN', stateSince: new Date() },
+          });
+        }
       });
     }
 

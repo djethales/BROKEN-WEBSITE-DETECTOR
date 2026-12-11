@@ -45,6 +45,11 @@ enum MembershipRole {
   VIEWER
 }
 
+enum UrlOrigin {
+  SYNC
+  MANUAL
+}
+
 enum ManualRunKind {
   SITE
   BATCH
@@ -58,16 +63,17 @@ enum ManualRunStatus {
 }
 
 model Organization {
-  id          String       @id @default(cuid())
-  name        String
-  slug        String       @unique
-  isActive    Boolean      @default(true)
-  createdAt   DateTime     @default(now())
-  updatedAt   DateTime     @updatedAt
-  memberships Membership[]
-  sites       Site[]
-  rules       ErrorRule[]
-  manualRuns  ManualRun[]
+  id             String       @id @default(cuid())
+  name           String
+  slug           String       @unique
+  isActive       Boolean      @default(true)
+  maxUrlsPerSite Int          @default(10)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  memberships    Membership[]
+  sites          Site[]
+  rules          ErrorRule[]
+  manualRuns     ManualRun[]
 }
 
 model User {
@@ -133,9 +139,40 @@ model Site {
   checks              Check[]
   incidents           Incident[]
   noise               KnownNoise[]
+  urls                SiteUrl[]
 
   @@unique([organizationId, externalId])
+  @@unique([id, organizationId])
   @@index([organizationId, monitoringEnabled])
+  @@index([nextCheckAt, monitoringEnabled])
+}
+
+/// Page surveillée d'un site. L'URL principale (isPrimary) est copiée dans
+/// Site.url pour compatibilité. Une seule URL principale par site : index
+/// partiel "SiteUrl_one_primary_per_site" (migration 0004).
+model SiteUrl {
+  id                  String         @id @default(cuid())
+  siteId              String
+  organizationId      String
+  url                 String
+  label               String?
+  isPrimary           Boolean        @default(false)
+  origin              UrlOrigin      @default(MANUAL)
+  monitoringEnabled   Boolean        @default(true)
+  currentState        SiteState      @default(UNKNOWN)
+  stateSince          DateTime       @default(now())
+  stateReason         String?
+  consecutiveFailures Int            @default(0)
+  lastCheckedAt       DateTime?
+  nextCheckAt         DateTime       @default(now())
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+  site                Site           @relation(fields: [siteId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  checks              Check[]
+  incidentPages       IncidentPage[]
+
+  @@unique([siteId, url])
+  @@index([organizationId, siteId])
   @@index([nextCheckAt, monitoringEnabled])
 }
 
@@ -182,6 +219,8 @@ model KnownNoise {
 model Check {
   id              String         @id @default(cuid())
   siteId          String
+  /// null pour les contrôles antérieurs aux pages multiples.
+  siteUrlId       String?
   viewport        String
   startedAt       DateTime       @default(now())
   durationMs      Int
@@ -195,27 +234,51 @@ model Check {
   reason          String?
   judgeSuggestion Json?
   site            Site           @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  siteUrl         SiteUrl?       @relation(fields: [siteUrlId], references: [id], onDelete: SetNull)
   firstIncidents  Incident[]     @relation("IncidentFirstCheck")
   lastIncidents   Incident[]     @relation("IncidentLastCheck")
+  firstPages      IncidentPage[] @relation("IncidentPageFirstCheck")
+  lastPages       IncidentPage[] @relation("IncidentPageLastCheck")
 
   @@index([siteId, startedAt])
+  @@index([siteUrlId, startedAt])
 }
 
 model Incident {
-  id                 String       @id @default(cuid())
+  id                 String         @id @default(cuid())
   siteId             String
   type               IncidentType
-  openedAt           DateTime     @default(now())
+  openedAt           DateTime       @default(now())
   resolvedAt         DateTime?
   firstCheckId       String
   lastCheckId        String
   notifiedOpenAt     DateTime?
   notifiedResolvedAt DateTime?
-  site               Site         @relation(fields: [siteId], references: [id], onDelete: Cascade)
-  firstCheck         Check        @relation("IncidentFirstCheck", fields: [firstCheckId], references: [id])
-  lastCheck          Check        @relation("IncidentLastCheck", fields: [lastCheckId], references: [id])
+  site               Site           @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  firstCheck         Check          @relation("IncidentFirstCheck", fields: [firstCheckId], references: [id])
+  lastCheck          Check          @relation("IncidentLastCheck", fields: [lastCheckId], references: [id])
+  pages              IncidentPage[]
 
   @@index([siteId, resolvedAt])
+}
+
+/// Page touchée par l'incident unique d'un site.
+model IncidentPage {
+  id           String       @id @default(cuid())
+  incidentId   String
+  siteUrlId    String
+  type         IncidentType
+  openedAt     DateTime     @default(now())
+  resolvedAt   DateTime?
+  firstCheckId String
+  lastCheckId  String
+  incident     Incident     @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  siteUrl      SiteUrl      @relation(fields: [siteUrlId], references: [id], onDelete: Cascade)
+  firstCheck   Check        @relation("IncidentPageFirstCheck", fields: [firstCheckId], references: [id])
+  lastCheck    Check        @relation("IncidentPageLastCheck", fields: [lastCheckId], references: [id])
+
+  @@unique([incidentId, siteUrlId])
+  @@index([siteUrlId, resolvedAt])
 }
 
 model JudgeUsage {
@@ -247,6 +310,9 @@ model ManualRun {
   totalSites              Int             @default(0)
   completedSites          Int             @default(0)
   failedSites             Int             @default(0)
+  totalPages              Int             @default(0)
+  completedPages          Int             @default(0)
+  failedPages             Int             @default(0)
   error                   String?
   createdAt               DateTime        @default(now())
   startedAt               DateTime?
@@ -254,7 +320,7 @@ model ManualRun {
   organization            Organization    @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   requestedBy             Membership      @relation(fields: [requestedByMembershipId, organizationId], references: [id, organizationId], onDelete: Restrict)
 
+  @@unique([organizationId, idempotencyKey])
   @@index([organizationId, createdAt])
   @@index([status, createdAt])
-  @@unique([organizationId, idempotencyKey])
 }
