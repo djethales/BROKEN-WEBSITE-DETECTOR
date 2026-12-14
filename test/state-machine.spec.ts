@@ -15,8 +15,6 @@ jest.mock('../src/config/env', () => ({ ENV: Symbol('ENV') }));
 
 import 'reflect-metadata';
 import { StateMachineService } from '../src/orchestrator/state-machine.service';
-
-const env = { FAILURE_THRESHOLD: 1, RECHECK_DELAY_MINUTES: 2, CHECK_INTERVAL_MINUTES: 15 };
 const since = new Date('2026-01-01T00:00:00Z');
 
 function page(id: string, currentState: string) {
@@ -39,9 +37,23 @@ function setup(input: {
   siteState: string;
   open: null | { id: string; pages: Array<{ id: string; siteUrlId: string }> };
   pagesAfter: Array<{ currentState: string; stateReason: string | null }>;
+  organizationSettings?: {
+    failureThreshold: number;
+    recheckDelayMinutes: number;
+    checkIntervalMinutes: number;
+  };
 }) {
   const tx = {
     $queryRaw: jest.fn().mockResolvedValue([]),
+    organization: {
+      findUnique: jest.fn().mockResolvedValue(
+        input.organizationSettings ?? {
+          failureThreshold: 1,
+          recheckDelayMinutes: 2,
+          checkIntervalMinutes: 15,
+        },
+      ),
+    },
     site: {
       findUnique: jest.fn().mockResolvedValue({
         id: 'site-a',
@@ -86,12 +98,7 @@ function setup(input: {
   };
   const redis = { publish: jest.fn().mockResolvedValue(1) };
   const notifyQueue = { add: jest.fn().mockResolvedValue({}) };
-  const service = new StateMachineService(
-    env as never,
-    prisma as never,
-    redis as never,
-    notifyQueue as never,
-  );
+  const service = new StateMachineService(prisma as never, redis as never, notifyQueue as never);
   return { service, tx, notifyQueue };
 }
 
@@ -203,5 +210,55 @@ describe('StateMachineService (incident unique par site)', () => {
       { incidentId: 'incident-1', kind: 'resolve' },
       expect.anything(),
     );
+  });
+
+  it('uses the organization retry delay and failure threshold', async () => {
+    const { service, tx } = setup({
+      verdict: 'BROKEN',
+      page: { ...page('home', 'HEALTHY'), consecutiveFailures: 0 },
+      siteState: 'HEALTHY',
+      open: null,
+      pagesAfter: [{ currentState: 'HEALTHY', stateReason: 'HTTP 500' }],
+      organizationSettings: {
+        failureThreshold: 3,
+        recheckDelayMinutes: 7,
+        checkIntervalMinutes: 42,
+      },
+    });
+    const before = Date.now();
+
+    await service.apply('check-1');
+
+    const nextCheckAt = tx.siteUrl.update.mock.calls[0][0].data.nextCheckAt as Date;
+    expect(nextCheckAt.getTime()).toBeGreaterThanOrEqual(before + 7 * 60_000);
+    expect(nextCheckAt.getTime()).toBeLessThan(before + 7 * 60_000 + 5_000);
+    expect(tx.siteUrl.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ consecutiveFailures: 1, currentState: 'HEALTHY' }),
+      }),
+    );
+    expect(tx.incident.create).not.toHaveBeenCalled();
+  });
+
+  it('uses the organization normal check interval after a healthy result', async () => {
+    const { service, tx } = setup({
+      verdict: 'HEALTHY',
+      page: page('home', 'HEALTHY'),
+      siteState: 'HEALTHY',
+      open: null,
+      pagesAfter: [{ currentState: 'HEALTHY', stateReason: null }],
+      organizationSettings: {
+        failureThreshold: 3,
+        recheckDelayMinutes: 7,
+        checkIntervalMinutes: 42,
+      },
+    });
+    const before = Date.now();
+
+    await service.apply('check-1');
+
+    const nextCheckAt = tx.siteUrl.update.mock.calls[0][0].data.nextCheckAt as Date;
+    expect(nextCheckAt.getTime()).toBeGreaterThanOrEqual(before + 42 * 60_000);
+    expect(nextCheckAt.getTime()).toBeLessThan(before + 42 * 60_000 + 5_000);
   });
 });

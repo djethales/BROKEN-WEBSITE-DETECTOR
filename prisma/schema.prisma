@@ -63,17 +63,21 @@ enum ManualRunStatus {
 }
 
 model Organization {
-  id             String       @id @default(cuid())
-  name           String
-  slug           String       @unique
-  isActive       Boolean      @default(true)
-  maxUrlsPerSite Int          @default(10)
-  createdAt      DateTime     @default(now())
-  updatedAt      DateTime     @updatedAt
-  memberships    Membership[]
-  sites          Site[]
-  rules          ErrorRule[]
-  manualRuns     ManualRun[]
+  id                   String       @id @default(cuid())
+  name                 String
+  slug                 String       @unique
+  isActive             Boolean      @default(true)
+  maxUrlsPerSite       Int          @default(10)
+  maxSitesPerCycle     Int          @default(10)
+  checkIntervalMinutes Int          @default(60)
+  recheckDelayMinutes  Int          @default(2)
+  failureThreshold     Int          @default(2)
+  createdAt            DateTime     @default(now())
+  updatedAt            DateTime     @updatedAt
+  memberships          Membership[]
+  sites                Site[]
+  rules                ErrorRule[]
+  manualRuns           ManualRun[]
 }
 
 model User {
@@ -115,31 +119,32 @@ model Session {
 }
 
 model Site {
-  id                  String       @id @default(cuid())
+  id                  String            @id @default(cuid())
   externalId          String
   organizationId      String
   name                String
   url                 String
   clientName          String?
   sourceStatus        String
-  metadata            Json         @default("{}")
-  monitoringEnabled   Boolean      @default(true)
-  criticality         Int          @default(0)
-  alertEmails         String[]     @default([])
-  currentState        SiteState    @default(UNKNOWN)
-  stateSince          DateTime     @default(now())
+  metadata            Json              @default("{}")
+  monitoringEnabled   Boolean           @default(true)
+  criticality         Int               @default(0)
+  alertEmails         String[]          @default([])
+  currentState        SiteState         @default(UNKNOWN)
+  stateSince          DateTime          @default(now())
   stateReason         String?
-  consecutiveFailures Int          @default(0)
+  consecutiveFailures Int               @default(0)
   noiseCalibratedAt   DateTime?
   lastCheckedAt       DateTime?
-  nextCheckAt         DateTime     @default(now())
-  createdAt           DateTime     @default(now())
-  updatedAt           DateTime     @updatedAt
-  organization        Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  nextCheckAt         DateTime          @default(now())
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+  organization        Organization      @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   checks              Check[]
   incidents           Incident[]
   noise               KnownNoise[]
   urls                SiteUrl[]
+  cycleExports        SiteCycleExport[]
 
   @@unique([organizationId, externalId])
   @@unique([id, organizationId])
@@ -297,6 +302,18 @@ model CycleRun {
   sitesQueued Int       @default(0)
 
   @@index([kind, startedAt])
+}
+
+model SiteCycleExport {
+  id          String    @id @default(cuid())
+  siteId      String
+  siteName    String
+  siteState   SiteState
+  completedAt DateTime  @default(now())
+  pages       Json
+  site        Site      @relation(fields: [siteId], references: [id], onDelete: Cascade)
+
+  @@index([siteId, completedAt])
 }
 
 model ManualRun {

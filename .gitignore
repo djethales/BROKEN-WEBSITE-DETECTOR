@@ -1,6 +1,7 @@
 node_modules/
 dist/
 coverage/
+/exports/
 .env
 .env.local
 *.log
@@ -9,3 +10,4 @@ dashboard/dist/
 .DS_Store
 Thumbs.db
 extension/*.zip
+todo.txt

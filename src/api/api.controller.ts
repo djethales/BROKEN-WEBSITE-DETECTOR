@@ -9,8 +9,9 @@ import {
   Patch,
   Post,
   Query,
+  StreamableFile,
 } from '@nestjs/common';
-import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiCookieAuth, ApiOperation, ApiProduces, ApiTags } from '@nestjs/swagger';
 import { MembershipRole } from '@prisma/client';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { Roles } from '../auth/roles.decorator';
@@ -216,9 +217,30 @@ export class ApiController {
     return this.api.getOrganization(user);
   }
 
+  @Get('organization/notifications.csv')
+  @Roles(...ADMIN_ROLES)
+  @ApiProduces('text/csv')
+  @ApiOperation({
+    summary: 'Exporter l’historique CSV des contrôles de l’organisation',
+    description: 'Téléchargement réservé aux rôles OWNER et ADMIN.',
+  })
+  async exportOrganizationNotificationsCsv(
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<StreamableFile> {
+    const csv = await this.api.exportOrganizationSiteHistoryCsv(user);
+    return new StreamableFile(Buffer.from(csv, 'utf8'), {
+      type: 'text/csv; charset=utf-8',
+      disposition: `attachment; filename="notifications-${user.organizationId}.csv"`,
+    });
+  }
+
   @Patch('organization')
   @Roles(...ADMIN_ROLES)
-  @ApiOperation({ summary: 'Modifier le nom ou la limite de pages par site (maxUrlsPerSite)' })
+  @ApiOperation({
+    summary: 'Modifier les paramètres de l’organisation',
+    description:
+      'Permet de modifier les limites de surveillance, la fréquence des contrôles et le seuil d’échecs.',
+  })
   updateOrganization(
     @CurrentUser() user: AuthenticatedUser,
     @Body() dto: UpdateOrganizationDto,

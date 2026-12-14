@@ -16,6 +16,7 @@ import {
   MaxLength,
   Min,
   MinLength,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
@@ -322,6 +323,50 @@ export class UpdateOrganizationDto {
   @Min(1)
   @Max(50)
   maxUrlsPerSite?: number;
+
+  @ApiPropertyOptional({
+    minimum: 1,
+    maximum: 100,
+    description: 'Nombre maximal de sites distincts sélectionnés par passage de planification.',
+  })
+  @ValidateIf((_, value) => value !== undefined)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  maxSitesPerCycle?: number;
+
+  @ApiPropertyOptional({
+    minimum: 1,
+    maximum: 10080,
+    description: 'Délai normal entre deux contrôles, en minutes (1 à 10080).',
+  })
+  @ValidateIf((_, value) => value !== undefined)
+  @IsInt()
+  @Min(1)
+  @Max(10080)
+  checkIntervalMinutes?: number;
+
+  @ApiPropertyOptional({
+    minimum: 1,
+    maximum: 1440,
+    description: 'Délai avant une nouvelle vérification après un premier échec, en minutes.',
+  })
+  @ValidateIf((_, value) => value !== undefined)
+  @IsInt()
+  @Min(1)
+  @Max(1440)
+  recheckDelayMinutes?: number;
+
+  @ApiPropertyOptional({
+    minimum: 1,
+    maximum: 10,
+    description: 'Nombre d’échecs consécutifs avant de confirmer un site cassé.',
+  })
+  @ValidateIf((_, value) => value !== undefined)
+  @IsInt()
+  @Min(1)
+  @Max(10)
+  failureThreshold?: number;
 }
 
 export class CreateOrganizationDto {

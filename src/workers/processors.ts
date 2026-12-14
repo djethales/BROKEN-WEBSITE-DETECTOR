@@ -19,6 +19,7 @@ import {
 } from '../queues/queues';
 import { markManualRunStarted, recordManualRunPage } from './manual-run-progress';
 import { MonitoringScheduler } from './monitoring.scheduler';
+import { SiteHistoryExportService } from './site-history-export';
 import type { Job, Queue } from 'bullmq';
 
 interface InspectJobData {
@@ -80,6 +81,7 @@ export class InspectionProcessor extends WorkerHost {
     private readonly inspector: InspectorService,
     private readonly rules: RulesService,
     private readonly stateMachine: StateMachineService,
+    private readonly siteHistoryExport: SiteHistoryExportService,
   ) {
     super();
   }
@@ -188,6 +190,7 @@ export class InspectionProcessor extends WorkerHost {
     });
 
     await this.stateMachine.apply(check.id);
+    await this.siteHistoryExport.captureCompletedCycle(page.site.id);
     this.logger.log(
       { siteId: page.site.id, siteUrlId: page.id, checkId: check.id, verdict: analysis.verdict },
       'contrôle terminé',

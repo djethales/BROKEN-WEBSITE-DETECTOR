@@ -202,15 +202,28 @@ describe('ApiService pages de site', () => {
     ).rejects.toThrow('Limite de 3 pages actives atteinte pour ce site.');
   });
 
-  it('updates the page limit of the session organization only', async () => {
+  it('updates monitoring settings for the session organization only', async () => {
     const update = jest.fn().mockResolvedValue({});
     const service = new ApiService({ organization: { update } } as unknown as PrismaService, {} as Queue);
 
-    await service.updateOrganization(user, { maxUrlsPerSite: 5 });
+    await service.updateOrganization(user, {
+      maxUrlsPerSite: 5,
+      maxSitesPerCycle: 20,
+      checkIntervalMinutes: 45,
+      recheckDelayMinutes: 3,
+      failureThreshold: 4,
+    });
     expect(update).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { id: 'org-a' },
-        data: { name: undefined, maxUrlsPerSite: 5 },
+        data: {
+          name: undefined,
+          maxUrlsPerSite: 5,
+          maxSitesPerCycle: 20,
+          checkIntervalMinutes: 45,
+          recheckDelayMinutes: 3,
+          failureThreshold: 4,
+        },
       }),
     );
   });

@@ -116,8 +116,11 @@ contrôle terminé.
    utilisateurs du frontend. Vérifie les jetons existants, CORS et les
    contraintes de déploiement ; ne traite pas CORS comme un mécanisme
    d’autorisation.
-5. Choisis une technologie frontend compatible avec le dépôt et son outillage.
-   Garde-la comme client HTTP de l’API, dans une structure simple.
+5. Utilise le choix frontend déjà confirmé dans
+   [TECHNOLOGIES.md](./TECHNOLOGIES.md) : React + TypeScript + Vite avec MUI.
+   Garde le frontend comme client HTTP de l’API, dans une structure simple.
+   Les bibliothèques complémentaires et l’organisation des dossiers restent à
+   confirmer avant d’ajouter des dépendances.
 6. Décris les contrats des tâches asynchrones et leur suivi par l’API.
 
 **Critères de sortie :** la conception est fondée sur le dépôt réel, couvre
@@ -213,8 +216,10 @@ tests de sécurité multi-tenant passent.
 
 ## Étape 6 — Frontend client de l’API
 
-Construis ensuite une interface responsive, accessible et en français. Elle
-consomme uniquement l’API par HTTP et comprend au minimum :
+Construis ensuite une interface responsive, accessible et en français avec la
+stack retenue React + TypeScript + Vite et MUI (voir
+[TECHNOLOGIES.md](./TECHNOLOGIES.md)). Elle consomme uniquement l’API par HTTP
+et comprend au minimum :
 
 1. une page de connexion ;
 2. une navigation claire ;
@@ -272,6 +277,8 @@ réelles.
 Mets à jour la documentation du dépôt avec :
 
 - l’architecture API-first, frontend client, worker et le modèle SaaS ;
+- les décisions frontend confirmées et les choix restant à valider dans
+  [TECHNOLOGIES.md](./TECHNOLOGIES.md) ;
 - la documentation OpenAPI et des exemples d’appels API ;
 - les ressources CRUD, les droits par rôle et les règles de conservation ;
 - les variables d’environnement et la procédure de configuration ;

@@ -15,6 +15,7 @@ import { AuthenticatedUser } from '../auth/auth.types';
 import { hashPassword } from '../auth/password';
 import { errorRuleSchema } from '../rules/rules.schema';
 import { defaultJobOptions, QUEUE_INSPECT } from '../queues/queues';
+import { serializeSiteHistoryCsv } from '../common/site-history-csv';
 import {
   disablePages,
   refreshSiteState,
@@ -62,6 +63,10 @@ const organizationSelect = {
   slug: true,
   isActive: true,
   maxUrlsPerSite: true,
+  maxSitesPerCycle: true,
+  checkIntervalMinutes: true,
+  recheckDelayMinutes: true,
+  failureThreshold: true,
   createdAt: true,
   updatedAt: true,
 } satisfies Prisma.OrganizationSelect;
@@ -120,6 +125,21 @@ export class ApiService {
       indicators: { trackedSites, brokenSites, openIncidents, completedChecks, runningRuns },
       recentChecks,
     };
+  }
+
+  async exportOrganizationSiteHistoryCsv(user: AuthenticatedUser): Promise<string> {
+    const snapshots = await this.prisma.siteCycleExport.findMany({
+      where: { site: { organizationId: user.organizationId } },
+      orderBy: [{ siteId: 'asc' }, { completedAt: 'asc' }, { id: 'asc' }],
+      select: {
+        siteId: true,
+        siteName: true,
+        siteState: true,
+        completedAt: true,
+        pages: true,
+      },
+    });
+    return serializeSiteHistoryCsv(snapshots);
   }
 
   async listSites(user: AuthenticatedUser, query: SiteQueryDto) {
@@ -593,7 +613,14 @@ export class ApiService {
   async updateOrganization(user: AuthenticatedUser, dto: UpdateOrganizationDto) {
     return this.prisma.organization.update({
       where: { id: user.organizationId },
-      data: { name: dto.name, maxUrlsPerSite: dto.maxUrlsPerSite },
+      data: {
+        name: dto.name,
+        maxUrlsPerSite: dto.maxUrlsPerSite,
+        maxSitesPerCycle: dto.maxSitesPerCycle,
+        checkIntervalMinutes: dto.checkIntervalMinutes,
+        recheckDelayMinutes: dto.recheckDelayMinutes,
+        failureThreshold: dto.failureThreshold,
+      },
       select: organizationSelect,
     });
   }

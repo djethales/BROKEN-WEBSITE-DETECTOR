@@ -1,6 +1,6 @@
 # Décision : plusieurs URL par site
 
-Statut : validé le 2026-12-11 — étapes 1, 2 et 3 faites (non commitées).
+Statut : validé le 2026-12-11 — étapes 1, 2 et 3 faites (commit 7972cf5).
 
 ## Décisions
 - L'endpoint source peut fournir plusieurs URL par site : nouveau champ `urls`

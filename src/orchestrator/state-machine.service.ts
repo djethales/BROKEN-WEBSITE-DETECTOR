@@ -3,7 +3,6 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { Queue } from 'bullmq';
 import Redis from 'ioredis';
 import type { Prisma } from '@prisma/client';
-import { ENV, type Env } from '../config/env';
 import { INCIDENT_LABELS, type IncidentType, type LogEntry } from '../common/types';
 import { PrismaService } from '../prisma/prisma.module';
 import { REDIS } from '../redis/redis.module';
@@ -16,7 +15,6 @@ export class StateMachineService {
   private readonly logger = new Logger(StateMachineService.name);
 
   constructor(
-    @Inject(ENV) private readonly env: Env,
     private readonly prisma: PrismaService,
     @Inject(REDIS) private readonly redis: Redis,
     @InjectQueue(QUEUE_NOTIFY) private readonly notifyQueue: Queue,
@@ -43,6 +41,17 @@ export class StateMachineService {
       if (!site || !site.monitoringEnabled || site.currentState === 'MAINTENANCE') {
         return null;
       }
+      const organization = await tx.organization.findUnique({
+        where: { id: site.organizationId },
+        select: {
+          failureThreshold: true,
+          recheckDelayMinutes: true,
+          checkIntervalMinutes: true,
+        },
+      });
+      if (!organization) {
+        throw new Error(`Organisation introuvable pour le site ${site.id}.`);
+      }
       const page = await tx.siteUrl.findFirst({
         where: { id: siteUrlId, siteId: site.id, organizationId: site.organizationId },
       });
@@ -67,9 +76,9 @@ export class StateMachineService {
         {
           verdict,
           incidentType: check.incidentType,
-          failureThreshold: this.env.FAILURE_THRESHOLD,
-          recheckDelayMinutes: this.env.RECHECK_DELAY_MINUTES,
-          checkIntervalMinutes: this.env.CHECK_INTERVAL_MINUTES,
+          failureThreshold: organization.failureThreshold,
+          recheckDelayMinutes: organization.recheckDelayMinutes,
+          checkIntervalMinutes: organization.checkIntervalMinutes,
           now,
         },
       );

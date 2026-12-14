@@ -39,6 +39,45 @@ const user: AuthenticatedUser = {
 };
 
 describe('ApiService tenant boundaries', () => {
+  it('exports only the current organization history as CSV', async () => {
+    const findMany = jest.fn().mockResolvedValue([
+      {
+        siteId: 'site-a',
+        siteName: 'Site A',
+        siteState: 'BROKEN',
+        completedAt: new Date('2026-12-14T10:00:00.000Z'),
+        pages: [
+          {
+            siteUrlId: 'url-a',
+            url: 'https://example.com/',
+            label: null,
+            pageState: 'BROKEN',
+            checkId: 'check-a',
+            checkedAt: '2026-12-14T10:00:00.000Z',
+            verdict: 'BROKEN',
+            incidentType: 'HTTP_ERROR',
+            reason: 'HTTP 500',
+            durationMs: 1200,
+          },
+        ],
+      },
+    ]);
+    const service = new ApiService(
+      { siteCycleExport: { findMany } } as unknown as PrismaService,
+      {} as Queue,
+    );
+
+    const csv = await service.exportOrganizationSiteHistoryCsv(user);
+
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { site: { organizationId: 'org-a' } },
+      }),
+    );
+    expect(csv.startsWith('\uFEFF')).toBe(true);
+    expect(csv).toContain('"site-a";"Site A";"BROKEN"');
+  });
+
   it('scopes site lists and counts to the session organization', async () => {
     const findMany = jest.fn().mockResolvedValue([]);
     const count = jest.fn().mockResolvedValue(0);

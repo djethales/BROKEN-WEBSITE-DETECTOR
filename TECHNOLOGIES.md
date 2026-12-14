@@ -5,18 +5,76 @@ Ce document présente les technologies principales de **Broken Website Detector*
 ## Architecture en bref
 
 ```text
-Client
-  -> API NestJS (Node.js)
-      -> PostgreSQL via Prisma
-      -> Redis / BullMQ pour placer les tâches en file
-  -> Worker NestJS séparé
-      -> BullMQ récupère les tâches
-      -> Playwright / Chromium inspecte les sites
-      -> PostgreSQL conserve les contrôles et les incidents
-      -> BullMQ planifie les notifications
+Administrateur
+  -> Frontend d'administration (prévu, pas encore implémenté)
+      -> React + TypeScript + Vite
+      -> MUI pour l'interface
+      -> Recharts recommandé pour les graphiques (non installé)
+      -> HTTPS /api/v1 avec cookie de session HttpOnly
+          -> API NestJS (Node.js 22 + TypeScript + Express)
+              -> DTO HTTP validés par class-validator / class-transformer
+              -> Configuration validée par Zod
+              -> Swagger / OpenAPI sur /docs
+              -> Prisma -> PostgreSQL (données métier durables)
+              -> BullMQ -> Redis (files de jobs)
+              -> Redis Pub/Sub (événements applicatifs)
+                  <-> Worker NestJS séparé (Node.js + TypeScript)
+                      -> BullMQ consomme les jobs depuis Redis
+                      -> Playwright / Chromium inspecte les sites
+                      -> Règles JSON classent les résultats
+                      -> Prisma -> PostgreSQL (contrôles et incidents)
+                      -> BullMQ -> Redis (notifications)
+
+Déploiement : Docker Compose orchestre l'API, le worker, PostgreSQL et Redis.
+Tests API : Jest + Supertest.
 ```
 
-L'API et le worker sont deux processus distincts. L'API répond aux requêtes HTTP ; le worker effectue les traitements en arrière-plan, notamment les inspections de sites.
+L'API et le worker sont deux processus distincts. L'API répond aux requêtes
+HTTP et place les travaux en file ; le worker les exécute en arrière-plan.
+PostgreSQL conserve les données durables, tandis que Redis sert aux files
+BullMQ et aux événements Pub/Sub. Le déploiement du frontend reste à décider.
+
+## Frontend d’administration
+
+### Choix confirmés
+
+- **React + TypeScript + Vite** pour une application monopage (SPA) privée.
+- **MUI** (`@mui/material`) pour les composants d’interface, avec un thème
+  adapté à l’identité visuelle de l’application.
+- Le frontend consomme exclusivement l’API NestJS sous `/api/v1`. L’API reste
+  la source de vérité pour les données, les règles métier et les autorisations.
+- Le navigateur ne se connecte jamais directement à PostgreSQL ou Redis.
+- L’authentification réutilise le cookie de session `HttpOnly` existant. Les
+  requêtes frontend devront envoyer les cookies (`credentials: 'include'`), sans
+  stocker de jeton de session dans `localStorage`.
+- L’interface et ses messages seront en français, responsive et accessibles.
+
+### Choix encore à confirmer
+
+Les éléments ci-dessous sont des propositions, pas des dépendances sélectionnées :
+
+- routage : React Router ;
+- données API, cache et suivi des contrôles asynchrones : TanStack Query ;
+- graphiques du tableau de bord (courbes, anneaux et barres) : **Recharts
+  recommandé** pour la maquette ; MUI X Charts reste une alternative ;
+- formulaires : React Hook Form avec Zod pour la validation côté client, en
+  complément de la validation autoritaire de l’API ;
+- tests frontend : Vitest et Testing Library ; tests de parcours avec
+  Playwright à définir.
+
+Les graphiques afficheront des indicateurs de surveillance (sites en panne,
+incidents et contrôles récents), plutôt que des métriques de vente de la maquette
+de référence. Recharts reste une recommandation : aucune dépendance frontend
+n’est encore installée.
+
+La structure des dossiers, le déploiement du frontend et la configuration
+précise du proxy/CORS restent à décider avant l’implémentation.
+
+### État
+
+Ces choix documentent la direction retenue; le frontend n’est pas encore
+implémenté. Aucun code, dossier frontend ni paquet frontend n’est ajouté par
+cette décision.
 
 ## Technologies d'exécution et de structure
 

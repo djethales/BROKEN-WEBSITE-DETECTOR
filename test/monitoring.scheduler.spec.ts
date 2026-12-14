@@ -1,4 +1,16 @@
+jest.mock('@nestjs/bullmq', () => ({ InjectQueue: () => () => undefined }));
+jest.mock('@nestjs/common', () => ({
+  Inject: () => () => undefined,
+  Injectable: () => (target: object) => target,
+  Logger: class {
+    log(): void {}
+  },
+}));
+jest.mock('../src/config/env', () => ({ ENV: Symbol('ENV') }));
+jest.mock('../src/prisma/prisma.module', () => ({ PrismaService: class {} }));
+
 import { dispatchDuePages, type DuePage } from '../src/workers/dispatch-due-sites';
+import { MonitoringScheduler } from '../src/workers/monitoring.scheduler';
 
 describe('dispatchDuePages', () => {
   it('replaces failed jobs and skips active jobs, one job per page', async () => {
@@ -25,5 +37,34 @@ describe('dispatchDuePages', () => {
     expect(jobs['inspect-url-failed-page']?.remove).toHaveBeenCalledTimes(1);
     expect(queue.add).toHaveBeenNthCalledWith(1, 'inspect-url-failed-page', duePages[1]);
     expect(queue.add).toHaveBeenNthCalledWith(2, 'inspect-url-new-page', duePages[2]);
+  });
+});
+
+describe('MonitoringScheduler', () => {
+  it('queues the pages returned by the per-organization site selection query', async () => {
+    const pages: DuePage[] = [
+      { id: 'page-a', siteId: 'site-a', organizationId: 'org-a' },
+      { id: 'page-b', siteId: 'site-a', organizationId: 'org-a' },
+      { id: 'page-c', siteId: 'site-b', organizationId: 'org-b' },
+    ];
+    const queryRaw = jest.fn().mockResolvedValue(pages);
+    const inspectQueue = {
+      getJob: jest.fn().mockResolvedValue(undefined),
+      add: jest.fn().mockResolvedValue(undefined),
+    };
+    const scheduler = new MonitoringScheduler(
+      { SYNC_INTERVAL_CRON: '0 * * * *', BATCH_INTERVAL_CRON: '* * * * *' } as never,
+      { $queryRaw: queryRaw } as never,
+      {} as never,
+      {} as never,
+      inspectQueue as never,
+    );
+
+    await expect(scheduler.enqueueDueSites()).resolves.toEqual({ queued: 3, skipped: 0 });
+
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+    expect(String(queryRaw.mock.calls[0][0])).toContain('ROW_NUMBER() OVER');
+    expect(String(queryRaw.mock.calls[0][0])).toContain('"maxSitesPerCycle"');
+    expect(inspectQueue.add).toHaveBeenCalledTimes(3);
   });
 });
