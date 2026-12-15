@@ -209,6 +209,75 @@ describe('contrôle groupé', () => {
   });
 });
 
+describe('plusieurs pages par site', () => {
+  beforeEach(() => {
+    answers['GET /sites'] = pageOf([site('a')]);
+    answers['GET /sites/a'] = {
+      ...site('a'),
+      urls: [
+        ...site('a').urls,
+        { ...site('a').urls[0], id: 'a-2', url: 'https://a.test/blog', label: 'Blog', isPrimary: false },
+      ],
+    };
+  });
+
+  it('crée un site avec ses pages, sans les lignes vides ou retirées', async () => {
+    answers['POST /sites'] = site('n');
+    const user = open('/sites');
+    await user.click(await screen.findByRole('button', { name: 'Ajouter un site' }));
+    await user.type(screen.getByLabelText(/Nom du site/), 'Nouveau');
+    await user.type(screen.getByLabelText(/Adresse principale/), 'https://n.test');
+    const add = screen.getByRole('button', { name: 'Ajouter une page' });
+    for (let count = 0; count < 4; count += 1) {
+      await user.click(add);
+    }
+    await user.type(screen.getByLabelText('Adresse de la page 1'), 'https://n.test/contact');
+    await user.type(screen.getByLabelText('Nom de la page 1'), 'Contact');
+    await user.type(screen.getByLabelText('Adresse de la page 2'), 'https://n.test/retiree');
+    await user.type(screen.getByLabelText('Adresse de la page 3'), 'https://n.test/blog');
+    await user.click(screen.getByRole('button', { name: 'Retirer la page 2' }));
+    await user.click(screen.getByRole('button', { name: 'Créer le site' }));
+
+    expect(await screen.findByText('Le site a été ajouté à la surveillance.')).toBeTruthy();
+    expect(posts('/sites')[0].body).toEqual({
+      name: 'Nouveau',
+      url: 'https://n.test',
+      criticality: 0,
+      urls: [{ url: 'https://n.test/contact', label: 'Contact' }, { url: 'https://n.test/blog' }],
+    });
+  }, 15000);
+
+  it('montre les pages existantes et ne renvoie que les pages refusées', async () => {
+    answers['PATCH /sites/a'] = site('a');
+    answers['POST /sites/a/urls'] = (call: Call) =>
+      (call.body as { url: string }).url.includes('autre')
+        ? new Failure(400, 'Domaine différent.')
+        : {};
+    const user = open('/sites');
+    await user.click(await screen.findByRole('button', { name: 'Modifier Site a' }));
+    expect(await screen.findByText(/https:\/\/a\.test\/blog/)).toBeTruthy();
+    const add = screen.getByRole('button', { name: 'Ajouter une page' });
+    await user.click(add);
+    await user.click(add);
+    await user.type(screen.getByLabelText('Adresse de la page 1'), 'https://a.test/contact');
+    await user.type(screen.getByLabelText('Adresse de la page 2'), 'https://autre.test/');
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }));
+    expect(await screen.findByText(/autre\.test\/ non ajoutée : Domaine différent\./)).toBeTruthy();
+
+    const left = screen.getByLabelText('Adresse de la page 1') as HTMLInputElement;
+    expect(left.value).toBe('https://autre.test/');
+    await user.clear(left);
+    await user.type(left, 'https://a.test/tarifs');
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }));
+    expect(await screen.findByText('Les modifications du site ont été enregistrées.')).toBeTruthy();
+    expect(posts('/sites/a/urls').map((call) => (call.body as { url: string }).url)).toEqual([
+      'https://a.test/contact',
+      'https://autre.test/',
+      'https://a.test/tarifs',
+    ]);
+  }, 15000);
+});
+
 describe('fiche de site', () => {
   beforeEach(() => {
     answers['GET /sites/a'] = site('a');

@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import {
   Alert,
   Box,
@@ -8,38 +8,130 @@ import {
   DialogContent,
   DialogTitle,
   FormControlLabel,
+  IconButton,
   Switch,
   TextField,
   Typography,
 } from '@mui/material';
-import type { Site, SiteInput } from '../api';
+import AddRoundedIcon from '@mui/icons-material/AddRounded';
+import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
+import { Link } from 'react-router-dom';
+import { sitesApi, type Site, type SiteInput } from '../api';
+import { errorMessage, LoadState, useLoad } from '../ui';
+
+interface PageRow {
+  key: number;
+  url: string;
+  label: string;
+}
+
+const pageInput = (row: PageRow) => ({
+  url: row.url.trim(),
+  ...(row.label.trim() ? { label: row.label.trim() } : {}),
+});
+
+/** Pages déjà enregistrées, en plus de l'adresse principale. */
+function ExistingPages({ siteId, onLeave }: { siteId: string; onLeave: () => void }) {
+  const site = useLoad(siteId, () => sitesApi.get(siteId));
+  return (
+    <LoadState state={site} label="Chargement des pages">
+      {(data) => {
+        const pages = data.urls.filter((page) => !page.isPrimary);
+        return (
+          <>
+            {pages.length > 0 && (
+              <ul className="existing-pages">
+                {pages.map((page) => (
+                  <li key={page.id}>
+                    {page.label && <strong>{page.label} · </strong>}
+                    {page.url}
+                    {!page.monitoringEnabled && ' (désactivée)'}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <Typography className="dialog-description">
+              {pages.length === 0 && 'Aucune autre page pour le moment. '}
+              Pour désactiver ou réactiver une page, ouvrez{' '}
+              <Link to={`/sites/${siteId}`} onClick={onLeave}>
+                la fiche du site
+              </Link>
+              .
+            </Typography>
+          </>
+        );
+      }}
+    </LoadState>
+  );
+}
 
 export function SiteEditorDialog({
   site,
-  saving,
-  error,
   onClose,
-  onSave,
+  onSaved,
 }: {
   site: Site | null;
-  saving: boolean;
-  error: string;
   onClose: () => void;
-  onSave: (input: SiteInput) => void;
+  /** Appelé aussi à la fermeture si une partie seulement a été enregistrée. */
+  onSaved: (notice: string) => void;
 }) {
-  const [name, setName] = useState('');
-  const [url, setUrl] = useState('');
-  const [clientName, setClientName] = useState('');
-  const [criticality, setCriticality] = useState('0');
-  const [monitoringEnabled, setMonitoringEnabled] = useState(true);
+  const [name, setName] = useState(site?.name ?? '');
+  const [url, setUrl] = useState(site?.url ?? '');
+  const [clientName, setClientName] = useState(site?.clientName ?? '');
+  const [criticality, setCriticality] = useState(String(site?.criticality ?? 0));
+  const [monitoringEnabled, setMonitoringEnabled] = useState(site?.monitoringEnabled ?? true);
+  const [rows, setRows] = useState<PageRow[]>([]);
+  const nextKey = useRef(0);
+  const [savedParts, setSavedParts] = useState(0);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
 
-  useEffect(() => {
-    setName(site?.name ?? '');
-    setUrl(site?.url ?? '');
-    setClientName(site?.clientName ?? '');
-    setCriticality(String(site?.criticality ?? 0));
-    setMonitoringEnabled(site?.monitoringEnabled ?? true);
-  }, [site]);
+  function changeRow(key: number, change: Partial<PageRow>) {
+    setRows((current) => current.map((row) => (row.key === key ? { ...row, ...change } : row)));
+  }
+
+  function close() {
+    if (savedParts > 0) {
+      onSaved('Une partie des modifications a été enregistrée.');
+    } else {
+      onClose();
+    }
+  }
+
+  async function save(input: SiteInput) {
+    const pages = rows.filter((row) => row.url.trim());
+    setSaving(true);
+    setError('');
+    try {
+      if (!site) {
+        await sitesApi.create({
+          ...input,
+          ...(pages.length > 0 ? { urls: pages.map(pageInput) } : {}),
+        });
+        onSaved('Le site a été ajouté à la surveillance.');
+        return;
+      }
+      await sitesApi.update(site.id, input);
+      for (const row of pages) {
+        try {
+          await sitesApi.addPage(site.id, pageInput(row));
+        } catch (pageError: unknown) {
+          // Le reste est enregistré : seules les pages restantes seront renvoyées.
+          setSavedParts((count) => count + 1);
+          setError(
+            `Page ${row.url.trim()} non ajoutée : ${errorMessage(pageError)} Les modifications précédentes sont enregistrées.`,
+          );
+          setSaving(false);
+          return;
+        }
+        setRows((current) => current.filter((item) => item.key !== row.key));
+      }
+      onSaved('Les modifications du site ont été enregistrées.');
+    } catch (saveError: unknown) {
+      setError(errorMessage(saveError));
+      setSaving(false);
+    }
+  }
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -54,11 +146,11 @@ export function SiteEditorDialog({
       criticality: Number(criticality),
       ...(site ? { monitoringEnabled } : {}),
     };
-    onSave(input);
+    void save(input);
   }
 
   return (
-    <Dialog open onClose={saving ? undefined : onClose} fullWidth maxWidth="sm">
+    <Dialog open onClose={saving ? undefined : close} fullWidth maxWidth="sm">
       <Box component="form" onSubmit={submit}>
         <DialogTitle className="dialog-heading">
           <Typography className="page-kicker">{site ? 'MODIFICATION' : 'NOUVEAU SUIVI'}</Typography>
@@ -91,6 +183,59 @@ export function SiteEditorDialog({
             inputProps={{ maxLength: 2048 }}
             helperText="Utilisez une adresse commençant par https:// ou http://."
           />
+          <Box component="section" className="site-pages" aria-label="Autres pages du site">
+            <Typography component="h3" className="site-pages-title">
+              Autres pages à surveiller (facultatif)
+            </Typography>
+            {site && <ExistingPages key={savedParts} siteId={site.id} onLeave={close} />}
+            {rows.map((row, index) => (
+              <Box className="site-page-row" key={row.key}>
+                <TextField
+                  autoFocus
+                  fullWidth
+                  size="small"
+                  type="url"
+                  label={`Adresse de la page ${index + 1}`}
+                  placeholder="https://exemple.fr/contact"
+                  value={row.url}
+                  required={Boolean(row.label.trim())}
+                  onChange={(event) => changeRow(row.key, { url: event.target.value })}
+                  slotProps={{ htmlInput: { maxLength: 2048 } }}
+                />
+                <TextField
+                  fullWidth
+                  size="small"
+                  label={`Nom de la page ${index + 1}`}
+                  placeholder="Facultatif"
+                  value={row.label}
+                  onChange={(event) => changeRow(row.key, { label: event.target.value })}
+                  slotProps={{ htmlInput: { maxLength: 120 } }}
+                />
+                <IconButton
+                  size="small"
+                  aria-label={`Retirer la page ${index + 1}`}
+                  title="Retirer"
+                  disabled={saving}
+                  onClick={() => setRows((current) => current.filter((item) => item.key !== row.key))}
+                >
+                  <DeleteOutlineRoundedIcon fontSize="small" />
+                </IconButton>
+              </Box>
+            ))}
+            <Button
+              className="filter-submit"
+              startIcon={<AddRoundedIcon />}
+              disabled={saving}
+              onClick={() =>
+                setRows((current) => [...current, { key: nextKey.current++, url: '', label: '' }])
+              }
+            >
+              Ajouter une page
+            </Button>
+            <Typography className="dialog-description">
+              Chaque page doit avoir le même domaine que l’adresse principale (www compris).
+            </Typography>
+          </Box>
           <TextField
             fullWidth
             label="Client (facultatif)"
@@ -120,7 +265,7 @@ export function SiteEditorDialog({
           )}
         </DialogContent>
         <DialogActions className="dialog-actions">
-          <Button onClick={onClose} disabled={saving} className="cancel-action">
+          <Button onClick={close} disabled={saving} className="cancel-action">
             Annuler
           </Button>
           <Button

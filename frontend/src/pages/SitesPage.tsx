@@ -25,6 +25,7 @@ import EditRoundedIcon from '@mui/icons-material/EditRounded';
 import LanguageRoundedIcon from '@mui/icons-material/LanguageRounded';
 import PauseCircleOutlineRoundedIcon from '@mui/icons-material/PauseCircleOutlineRounded';
 import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
+import VisibilityRoundedIcon from '@mui/icons-material/VisibilityRounded';
 import UploadFileRoundedIcon from '@mui/icons-material/UploadFileRounded';
 import PlayArrowRoundedIcon from '@mui/icons-material/PlayArrowRounded';
 import { Link, useOutletContext, useSearchParams } from 'react-router-dom';
@@ -33,7 +34,6 @@ import {
   type PageResult,
   type SessionUser,
   type Site,
-  type SiteInput,
   type SiteState,
 } from '../api';
 import { StatusPill } from '../StatusPill';
@@ -73,8 +73,6 @@ export function SitesPage() {
   const [error, setError] = useState('');
   const [refreshKey, setRefreshKey] = useState(0);
   const [editorSite, setEditorSite] = useState<Site | null | undefined>(undefined);
-  const [dialogError, setDialogError] = useState('');
-  const [saving, setSaving] = useState(false);
   const [deactivateTarget, setDeactivateTarget] = useState<Site | null>(null);
   const [deactivateError, setDeactivateError] = useState('');
   const [deactivating, setDeactivating] = useState(false);
@@ -134,26 +132,6 @@ export function SitesPage() {
     }
     setPage(0);
     setSearchParams(next);
-  }
-
-  async function saveSite(input: SiteInput) {
-    setSaving(true);
-    setDialogError('');
-    try {
-      if (editorSite) {
-        await sitesApi.update(editorSite.id, input);
-        setNotice('Les modifications du site ont été enregistrées.');
-      } else {
-        await sitesApi.create(input);
-        setNotice('Le site a été ajouté à la surveillance.');
-      }
-      setEditorSite(undefined);
-      setRefreshKey((key) => key + 1);
-    } catch (saveError: unknown) {
-      setDialogError(messageFrom(saveError));
-    } finally {
-      setSaving(false);
-    }
   }
 
   async function deactivateSite() {
@@ -220,7 +198,6 @@ export function SitesPage() {
               className="primary-action"
               startIcon={<AddRoundedIcon />}
               onClick={() => {
-                setDialogError('');
                 setEditorSite(null);
               }}
             >
@@ -432,10 +409,18 @@ export function SitesPage() {
                       <span className="site-cell-label">Actions</span>
                       <IconButton
                         size="small"
+                        component={Link}
+                        to={`/sites/${site.id}`}
+                        aria-label={`Ouvrir la fiche de ${site.name}`}
+                        title="Ouvrir la fiche"
+                      >
+                        <VisibilityRoundedIcon fontSize="small" />
+                      </IconButton>
+                      <IconButton
+                        size="small"
                         aria-label={`Modifier ${site.name}`}
                         title="Modifier"
                         onClick={() => {
-                          setDialogError('');
                           setEditorSite(site);
                         }}
                       >
@@ -511,7 +496,6 @@ export function SitesPage() {
                 className="primary-action"
                 startIcon={<AddRoundedIcon />}
                 onClick={() => {
-                  setDialogError('');
                   setEditorSite(null);
                 }}
               >
@@ -525,14 +509,12 @@ export function SitesPage() {
       {editorSite !== undefined && (
         <SiteEditorDialog
           site={editorSite}
-          saving={saving}
-          error={dialogError}
-          onClose={() => {
-            if (!saving) {
-              setEditorSite(undefined);
-            }
+          onClose={() => setEditorSite(undefined)}
+          onSaved={(message) => {
+            setNotice(message);
+            setEditorSite(undefined);
+            setRefreshKey((key) => key + 1);
           }}
-          onSave={(input) => void saveSite(input)}
         />
       )}
 

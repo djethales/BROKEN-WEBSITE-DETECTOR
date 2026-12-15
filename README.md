@@ -837,6 +837,8 @@ Trois sources sont possibles depuis la page « Sites » (rôles `OWNER`, `ADMIN`
 `OPERATOR`) :
 
 1. **Création manuelle** : bouton « Ajouter un site » (`POST /sites`).
+   Plusieurs pages du même domaine peuvent être saisies dès la création, puis
+   ajoutées depuis « Modifier » ou la fiche du site.
 2. **Fichier CSV, XLS ou XLSX** : 5 Mo et 5 000 lignes maximum. Le type est
    détecté d’après le contenu, pas l’extension. Pour un CSV, le séparateur
    (virgule, point-virgule, tabulation, barre verticale) et l’encodage sont aussi

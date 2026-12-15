@@ -250,6 +250,11 @@ export interface SiteInput {
   monitoringEnabled?: boolean;
 }
 
+export interface SitePageInput {
+  url: string;
+  label?: string;
+}
+
 export interface FilePreview {
   format: 'CSV' | 'XLS' | 'XLSX';
   delimiter: string | null;
@@ -463,7 +468,7 @@ export const sitesApi = {
       withQuery(`/sites/${encodeURIComponent(siteId)}/checks`, query),
       'GET',
     ),
-  addPage: (siteId: string, input: { url: string; label?: string }) =>
+  addPage: (siteId: string, input: SitePageInput) =>
     request<SitePage>(`/sites/${encodeURIComponent(siteId)}/urls`, 'POST', input),
   setPageMonitoring: (siteId: string, pageId: string, monitoringEnabled: boolean) =>
     request<SitePage>(
@@ -471,7 +476,7 @@ export const sitesApi = {
       'PATCH',
       { monitoringEnabled },
     ),
-  create: (input: SiteInput) => request<Site>('/sites', 'POST', input),
+  create: (input: SiteInput & { urls?: SitePageInput[] }) => request<Site>('/sites', 'POST', input),
   update: (siteId: string, input: Partial<SiteInput>) =>
     request<Site>(`/sites/${encodeURIComponent(siteId)}`, 'PATCH', input),
   deactivate: (siteId: string) =>

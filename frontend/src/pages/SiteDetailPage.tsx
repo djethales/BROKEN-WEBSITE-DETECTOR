@@ -19,7 +19,6 @@ import {
   type CheckVerdict,
   type SessionUser,
   type SiteDetail,
-  type SiteInput,
   type SitePage,
 } from '../api';
 import { canWrite, formatDateTime, formatDuration, statusLabel } from '../presentation';
@@ -136,8 +135,6 @@ function SiteDetailView({ siteId }: { siteId: string }) {
   const [pageTarget, setPageTarget] = useState<SitePage | null>(null);
   const [checkId, setCheckId] = useState('');
   const [launched, setLaunched] = useState<LaunchedRun | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [editError, setEditError] = useState('');
   const [notice, setNotice] = useState('');
   const closeDialog = () => setDialog(null);
 
@@ -145,21 +142,6 @@ function SiteDetailView({ siteId }: { siteId: string }) {
     site.reload();
     checks.reload();
     incidents.reload();
-  }
-
-  async function save(input: SiteInput) {
-    setSaving(true);
-    setEditError('');
-    try {
-      await sitesApi.update(siteId, input);
-      closeDialog();
-      setNotice('Site modifié.');
-      site.reload();
-    } catch (error: unknown) {
-      setEditError(errorMessage(error));
-    } finally {
-      setSaving(false);
-    }
   }
 
   return (
@@ -185,10 +167,7 @@ function SiteDetailView({ siteId }: { siteId: string }) {
                   <>
                     <Button
                       className="filter-submit"
-                      onClick={() => {
-                        setEditError('');
-                        setDialog('edit');
-                      }}
+                      onClick={() => setDialog('edit')}
                     >
                       Modifier
                     </Button>
@@ -305,10 +284,12 @@ function SiteDetailView({ siteId }: { siteId: string }) {
               {dialog === 'edit' && (
                 <SiteEditorDialog
                   site={data}
-                  saving={saving}
-                  error={editError}
                   onClose={closeDialog}
-                  onSave={(input) => void save(input)}
+                  onSaved={(message) => {
+                    closeDialog();
+                    setNotice(message);
+                    site.reload();
+                  }}
                 />
               )}
               {dialog === 'addPage' && (

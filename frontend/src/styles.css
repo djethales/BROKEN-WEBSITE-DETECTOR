@@ -1090,7 +1090,7 @@ body {
 .site-table-head,
 .site-row {
   display: grid;
-  grid-template-columns: minmax(190px, 2fr) minmax(115px, 1fr) minmax(118px, 1fr) minmax(130px, 1.15fr) minmax(72px, 0.55fr) 76px;
+  grid-template-columns: minmax(190px, 2fr) minmax(115px, 1fr) minmax(118px, 1fr) minmax(130px, 1.15fr) minmax(72px, 0.55fr) 106px;
   align-items: center;
   gap: 12px;
   padding: 12px 17px;
@@ -1222,6 +1222,47 @@ body {
   display: grid;
   gap: 15px;
   padding-top: 12px !important;
+}
+
+.site-pages {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+  padding: 12px;
+  border: 1px solid #e9edf3;
+  border-radius: 10px;
+}
+
+.site-pages-title {
+  color: #374254;
+  font-size: 0.82rem !important;
+  font-weight: 700 !important;
+}
+
+.site-page-row {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr) auto;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.existing-pages {
+  margin: 0;
+  padding-left: 18px;
+  color: #536073;
+  font-size: 0.78rem;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 600px) {
+  .site-page-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .site-page-row > :first-child {
+    grid-column: 1 / -1;
+  }
 }
 
 .site-form .MuiOutlinedInput-root {
