@@ -14,10 +14,32 @@ Le projet sépare :
 - **Redis** : connexion BullMQ et événements temps réel ;
 - **règles** : fichier versionné [rules/error-rules.json](./rules/error-rules.json).
 
-L’interface d’administration n’est pas encore implémentée. Le choix retenu est
-React + TypeScript + Vite avec MUI; elle consommera uniquement l’API. Les
-décisions frontend sont détaillées dans
+Le frontend d’authentification (connexion et réinitialisation du mot de passe)
+est implémenté dans `frontend/`. Les autres écrans d’administration restent à
+réaliser. La stack est React + TypeScript + Vite avec MUI; le navigateur
+consomme uniquement l’API. Les décisions frontend sont détaillées dans
 [TECHNOLOGIES.md](./TECHNOLOGIES.md).
+
+## Démarrer le frontend d’authentification
+
+Après avoir démarré PostgreSQL, Redis et l’API configurée, appliquez les
+migrations puis lancez le frontend dans un autre terminal :
+
+```sh
+npm run prisma:migrate
+npm run start:api:dev
+```
+
+```sh
+npm --prefix frontend install
+npm --prefix frontend run dev
+```
+
+Ces commandes fonctionnent sous Windows et Linux. Vite transmet les appels
+`/api/v1` à `http://localhost:3000`; définissez
+`VITE_API_PROXY_TARGET` dans `frontend/.env.local` si l’API écoute ailleurs.
+La demande de réinitialisation envoie un courriel via `MAIL_PROVIDER`; en
+développement, le fournisseur `console` affiche le lien dans les logs de l’API.
 
 ## Fonctionnement
 

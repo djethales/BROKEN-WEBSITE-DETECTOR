@@ -4,9 +4,11 @@ import { AuthController } from './auth.controller';
 import { AuthGuard } from './auth.guard';
 import { AuthService } from './auth.service';
 import { RolesGuard } from './roles.guard';
+import { MailModule } from '../mail/mail.module';
 
 @Global()
 @Module({
+  imports: [MailModule],
   controllers: [AuthController],
   providers: [
     AuthService,

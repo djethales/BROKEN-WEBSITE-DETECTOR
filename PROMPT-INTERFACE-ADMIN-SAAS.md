@@ -221,7 +221,8 @@ stack retenue React + TypeScript + Vite et MUI (voir
 [TECHNOLOGIES.md](./TECHNOLOGIES.md)). Elle consomme uniquement l’API par HTTP
 et comprend au minimum :
 
-1. une page de connexion ;
+1. une page de connexion, avec demande et mise à jour sécurisées du mot de passe
+   oublié ;
 2. une navigation claire ;
 3. un tableau de bord avec les indicateurs, incidents récents, état des tâches
    et date du dernier contrôle ;

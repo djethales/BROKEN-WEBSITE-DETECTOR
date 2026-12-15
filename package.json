@@ -32,7 +32,7 @@
     "@nestjs/schedule": "12.0.2",
     "@nestjs/swagger": "12.1.0",
     "@prisma/client": "6.19.3",
-    "bullmq": "5.66.4",
+    "bullmq": "5.81.6",
     "class-transformer": "0.5.1",
     "class-validator": "0.15.1",
     "dotenv": "16.6.1",
@@ -45,17 +45,25 @@
     "reflect-metadata": "0.2.2",
     "rxjs": "7.8.2",
     "tldts": "7.4.19",
-    "zod": "3.25.76"
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/express": "5.0.3",
     "@types/jest": "29.5.14",
     "@types/node": "22.19.0",
     "@types/supertest": "6.0.3",
-    "jest": "29.7.0",
+    "jest": "30.5.2",
     "supertest": "7.1.4",
-    "ts-jest": "29.4.5",
+    "ts-jest": "29.4.15",
     "tsx": "4.20.6",
     "typescript": "5.9.3"
+  },
+  "overrides": {
+    "glob": "^14.0.6",
+    "minimatch": "^11.0.8",
+    "@prisma/config": {
+      "deepmerge-ts": "^8.0.0",
+      "effect": "^3.22.1"
+    }
   }
 }

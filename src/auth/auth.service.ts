@@ -6,13 +6,17 @@ import {
 } from '@nestjs/common';
 import { Inject } from '@nestjs/common';
 import { ENV, type Env } from '../config/env';
+import { MailService } from '../mail/mail.module';
 import { PrismaService } from '../prisma/prisma.module';
 import type { AuthenticatedUser } from './auth.types';
-import { INVALID_PASSWORD_HASH, verifyPassword } from './password';
+import { hashPassword, INVALID_PASSWORD_HASH, verifyPassword } from './password';
 
 function tokenDigest(token: string): string {
   return createHash('sha256').update(token).digest('hex');
 }
+
+const PASSWORD_RESET_TTL_MS = 60 * 60 * 1000;
+const PASSWORD_RESET_REQUEST_COOLDOWN_MS = 60 * 1000;
 
 export interface LoginResult {
   token: string;
@@ -24,7 +28,9 @@ export interface LoginResult {
 export class AuthService {
   constructor(
     private readonly prisma: PrismaService,
-    @Inject(ENV) private readonly env: Pick<Env, 'AUTH_SESSION_TTL_HOURS'>,
+    @Inject(ENV)
+    private readonly env: Pick<Env, 'AUTH_SESSION_TTL_HOURS' | 'DASHBOARD_BASE_URL'>,
+    @Inject(MailService) private readonly mail: Pick<MailService, 'send'>,
   ) {}
 
   async login(email: string, password: string, organizationId?: string): Promise<LoginResult> {
@@ -122,5 +128,81 @@ export class AuthService {
       where: { tokenHash: tokenDigest(token), revokedAt: null },
       data: { revokedAt: new Date() },
     });
+  }
+
+  async requestPasswordReset(email: string): Promise<void> {
+    const user = await this.prisma.user.findUnique({
+      where: { email: email.trim().toLowerCase() },
+    });
+    if (!user || !user.isActive) {
+      return;
+    }
+
+    const now = new Date();
+    const recentToken = await this.prisma.passwordResetToken.findUnique({
+      where: { userId: user.id },
+      select: { createdAt: true },
+    });
+    if (
+      recentToken &&
+      now.getTime() - recentToken.createdAt.getTime() < PASSWORD_RESET_REQUEST_COOLDOWN_MS
+    ) {
+      return;
+    }
+
+    const token = randomBytes(32).toString('base64url');
+    const expiresAt = new Date(now.getTime() + PASSWORD_RESET_TTL_MS);
+    await this.prisma.passwordResetToken.upsert({
+      where: { userId: user.id },
+      create: { userId: user.id, tokenHash: tokenDigest(token), expiresAt },
+      update: { tokenHash: tokenDigest(token), createdAt: now, expiresAt },
+    });
+
+    const resetUrl = new URL('/reset-password', this.env.DASHBOARD_BASE_URL);
+    resetUrl.searchParams.set('token', token);
+    await this.mail.send({
+      to: [user.email],
+      subject: 'Réinitialisation de votre mot de passe',
+      text: [
+        'Une demande de réinitialisation du mot de passe a été effectuée pour votre compte.',
+        `Utilisez ce lien dans l’heure : ${resetUrl.toString()}`,
+        'Si vous n’êtes pas à l’origine de cette demande, ignorez ce message.',
+      ].join('\n\n'),
+    });
+  }
+
+  async resetPassword(token: string, newPassword: string): Promise<void> {
+    const now = new Date();
+    const tokenHash = tokenDigest(token);
+    const resetToken = await this.prisma.passwordResetToken.findUnique({
+      where: { tokenHash },
+      include: { user: { select: { isActive: true } } },
+    });
+    if (!resetToken || resetToken.expiresAt <= now || !resetToken.user.isActive) {
+      throw new BadRequestException('Le lien de réinitialisation est invalide ou expiré.');
+    }
+
+    const passwordHash = await hashPassword(newPassword);
+    const consumed = await this.prisma.$transaction(async (transaction) => {
+      const deleted = await transaction.passwordResetToken.deleteMany({
+        where: { id: resetToken.id, tokenHash, expiresAt: { gt: now } },
+      });
+      if (deleted.count !== 1) {
+        return false;
+      }
+
+      await transaction.user.update({
+        where: { id: resetToken.userId },
+        data: { passwordHash },
+      });
+      await transaction.session.updateMany({
+        where: { membership: { userId: resetToken.userId }, revokedAt: null },
+        data: { revokedAt: now },
+      });
+      return true;
+    });
+    if (!consumed) {
+      throw new BadRequestException('Le lien de réinitialisation est invalide ou expiré.');
+    }
   }
 }
