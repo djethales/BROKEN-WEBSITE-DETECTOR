@@ -1,0 +1,5 @@
+ALTER TABLE "Organization"
+    ADD COLUMN "maxSitesPerCycle" INTEGER NOT NULL DEFAULT 10,
+    ADD COLUMN "checkIntervalMinutes" INTEGER NOT NULL DEFAULT 60,
+    ADD COLUMN "recheckDelayMinutes" INTEGER NOT NULL DEFAULT 2,
+    ADD COLUMN "failureThreshold" INTEGER NOT NULL DEFAULT 2;

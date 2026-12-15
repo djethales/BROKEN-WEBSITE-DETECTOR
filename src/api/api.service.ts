@@ -15,6 +15,14 @@ import { AuthenticatedUser } from '../auth/auth.types';
 import { hashPassword } from '../auth/password';
 import { errorRuleSchema } from '../rules/rules.schema';
 import { defaultJobOptions, QUEUE_INSPECT } from '../queues/queues';
+import { serializeSiteHistoryCsv } from '../common/site-history-csv';
+import {
+  disablePages,
+  refreshSiteState,
+  sameHost,
+  syncPrimaryUrl,
+  urlKey,
+} from '../sites/site-urls';
 import {
   AddMemberDto,
   CheckQueryDto,
@@ -26,10 +34,12 @@ import {
   PaginationDto,
   RuleQueryDto,
   SiteQueryDto,
+  SiteUrlInputDto,
   UpdateMemberDto,
   UpdateOrganizationDto,
   UpdateRuleDto,
   UpdateSiteDto,
+  UpdateSiteUrlDto,
 } from './api.dto';
 
 const editableRuleFields = [
@@ -47,6 +57,20 @@ const editableRuleFields = [
   'isActive',
 ] as const;
 
+const organizationSelect = {
+  id: true,
+  name: true,
+  slug: true,
+  isActive: true,
+  maxUrlsPerSite: true,
+  maxSitesPerCycle: true,
+  checkIntervalMinutes: true,
+  recheckDelayMinutes: true,
+  failureThreshold: true,
+  createdAt: true,
+  updatedAt: true,
+} satisfies Prisma.OrganizationSelect;
+
 const manualRunSelect = {
   id: true,
   organizationId: true,
@@ -57,6 +81,9 @@ const manualRunSelect = {
   totalSites: true,
   completedSites: true,
   failedSites: true,
+  totalPages: true,
+  completedPages: true,
+  failedPages: true,
   error: true,
   createdAt: true,
   startedAt: true,
@@ -100,6 +127,21 @@ export class ApiService {
     };
   }
 
+  async exportOrganizationSiteHistoryCsv(user: AuthenticatedUser): Promise<string> {
+    const snapshots = await this.prisma.siteCycleExport.findMany({
+      where: { site: { organizationId: user.organizationId } },
+      orderBy: [{ siteId: 'asc' }, { completedAt: 'asc' }, { id: 'asc' }],
+      select: {
+        siteId: true,
+        siteName: true,
+        siteState: true,
+        completedAt: true,
+        pages: true,
+      },
+    });
+    return serializeSiteHistoryCsv(snapshots);
+  }
+
   async listSites(user: AuthenticatedUser, query: SiteQueryDto) {
     const where: Prisma.SiteWhereInput = {
       organizationId: user.organizationId,
@@ -108,6 +150,7 @@ export class ApiService {
             OR: [
               { name: { contains: query.q, mode: 'insensitive' } },
               { url: { contains: query.q, mode: 'insensitive' } },
+              { urls: { some: { url: { contains: query.q, mode: 'insensitive' } } } },
             ],
           }
         : {}),
@@ -132,6 +175,7 @@ export class ApiService {
     const site = await this.prisma.site.findFirst({
       where: { id: siteId, organizationId: user.organizationId },
       include: {
+        urls: { orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }] },
         checks: { orderBy: { startedAt: 'desc' }, take: 10 },
         incidents: { orderBy: { openedAt: 'desc' }, take: 10 },
       },
@@ -143,6 +187,17 @@ export class ApiService {
   }
 
   async createSite(user: AuthenticatedUser, dto: CreateSiteDto) {
+    const extra = dto.urls ?? [];
+    const keys = new Set([urlKey(dto.url)]);
+    for (const page of extra) {
+      this.assertSameHost(dto.url, page.url);
+      if (keys.has(urlKey(page.url))) {
+        throw new BadRequestException(`La page ${page.url} est en double.`);
+      }
+      keys.add(urlKey(page.url));
+    }
+    const limit = await this.maxUrlsPerSite(this.prisma, user.organizationId);
+    this.assertBelowLimit(extra.length, limit);
     return this.prisma.site.create({
       data: {
         organizationId: user.organizationId,
@@ -153,15 +208,134 @@ export class ApiService {
         sourceStatus: 'manual',
         criticality: dto.criticality ?? 0,
         alertEmails: dto.alertEmails ?? [],
+        urls: {
+          create: [
+            { url: dto.url, isPrimary: true, origin: 'MANUAL' },
+            ...extra.map((page) => ({ url: page.url, label: page.label ?? null, origin: 'MANUAL' as const })),
+          ],
+        },
       },
+      include: { urls: { orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }] } },
     });
+  }
+
+  async listSiteUrls(user: AuthenticatedUser, siteId: string) {
+    await this.requireSite(user.organizationId, siteId);
+    return this.prisma.siteUrl.findMany({
+      where: { siteId, organizationId: user.organizationId },
+      orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }],
+    });
+  }
+
+  async addSiteUrl(user: AuthenticatedUser, siteId: string, dto: SiteUrlInputDto) {
+    return this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+      const site = await this.lockSite(tx, user.organizationId, siteId);
+      this.assertSameHost(site.url, dto.url);
+      const pages = await tx.siteUrl.findMany({
+        where: { siteId, organizationId: user.organizationId },
+        select: { url: true, monitoringEnabled: true },
+      });
+      const existing = pages.find((page) => urlKey(page.url) === urlKey(dto.url));
+      if (existing) {
+        throw new ConflictException(
+          existing.monitoringEnabled
+            ? 'Cette page est déjà surveillée pour ce site.'
+            : 'Cette page existe déjà mais est désactivée : réactivez-la.',
+        );
+      }
+      const active = pages.filter((page) => page.monitoringEnabled).length;
+      this.assertBelowLimit(active, await this.maxUrlsPerSite(tx, user.organizationId));
+      return tx.siteUrl.create({
+        data: {
+          siteId,
+          organizationId: user.organizationId,
+          url: dto.url,
+          label: dto.label ?? null,
+          origin: 'MANUAL',
+        },
+      });
+    });
+  }
+
+  /**
+   * Modifie le libellé ou l'activation d'une page. Une page secondaire modifiée
+   * à la main passe en origine MANUAL : la synchronisation ne la touche plus.
+   */
+  async updateSiteUrl(
+    user: AuthenticatedUser,
+    siteId: string,
+    siteUrlId: string,
+    dto: UpdateSiteUrlDto,
+  ) {
+    return this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+      const site = await this.lockSite(tx, user.organizationId, siteId);
+      const page = await tx.siteUrl.findFirst({
+        where: { id: siteUrlId, siteId, organizationId: user.organizationId },
+      });
+      if (!page) {
+        throw new NotFoundException('Page introuvable.');
+      }
+      const data: Prisma.SiteUrlUpdateInput = {};
+      if (dto.label !== undefined) {
+        data.label = dto.label;
+      }
+      let disabled = false;
+      if (dto.monitoringEnabled === false && page.monitoringEnabled) {
+        if (page.isPrimary) {
+          throw new BadRequestException(
+            'La page principale ne peut pas être désactivée : changez l’URL du site ou désactivez le site.',
+          );
+        }
+        disabled = true;
+      }
+      if (dto.monitoringEnabled === true && !page.monitoringEnabled) {
+        this.assertSameHost(site.url, page.url);
+        const active = await tx.siteUrl.count({
+          where: { siteId, organizationId: user.organizationId, monitoringEnabled: true },
+        });
+        this.assertBelowLimit(active, await this.maxUrlsPerSite(tx, user.organizationId));
+        const now = new Date();
+        Object.assign(data, {
+          monitoringEnabled: true,
+          currentState: 'UNKNOWN',
+          stateSince: now,
+          consecutiveFailures: 0,
+          nextCheckAt: now,
+        });
+      }
+      if (!page.isPrimary && (Object.keys(data).length > 0 || disabled)) {
+        data.origin = 'MANUAL';
+      }
+      const updated = await tx.siteUrl.update({ where: { id: page.id }, data });
+      if (disabled) {
+        await disablePages(tx, [page.id]);
+        await refreshSiteState(tx, siteId);
+        return { ...updated, monitoringEnabled: false };
+      }
+      return updated;
+    });
+  }
+
+  async deactivateSiteUrl(user: AuthenticatedUser, siteId: string, siteUrlId: string) {
+    return this.updateSiteUrl(user, siteId, siteUrlId, { monitoringEnabled: false });
   }
 
   async updateSite(user: AuthenticatedUser, siteId: string, dto: UpdateSiteDto) {
     await this.requireSite(user.organizationId, siteId);
-    return this.prisma.site.update({
-      where: { id: siteId, organizationId: user.organizationId },
-      data: dto,
+    return this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+      const site = await tx.site.update({
+        where: { id: siteId, organizationId: user.organizationId },
+        data: dto,
+      });
+      if (dto.url) {
+        await syncPrimaryUrl(tx, {
+          siteId,
+          organizationId: user.organizationId,
+          url: dto.url,
+          origin: 'MANUAL',
+        });
+      }
+      return site;
     });
   }
 
@@ -195,7 +369,10 @@ export class ApiService {
         orderBy: [{ startedAt: 'desc' }, { id: 'asc' }],
         skip: query.skip,
         take: query.pageSize,
-        include: { site: { select: { id: true, name: true } } },
+        include: {
+          site: { select: { id: true, name: true } },
+          siteUrl: { select: { id: true, url: true, label: true } },
+        },
       }),
       this.prisma.check.count({ where }),
     ]);
@@ -205,7 +382,10 @@ export class ApiService {
   async getCheck(user: AuthenticatedUser, checkId: string) {
     const check = await this.prisma.check.findFirst({
       where: { id: checkId, site: { organizationId: user.organizationId } },
-      include: { site: { select: { id: true, name: true, organizationId: true } } },
+      include: {
+        site: { select: { id: true, name: true, organizationId: true } },
+        siteUrl: { select: { id: true, url: true, label: true } },
+      },
     });
     if (!check) {
       throw new NotFoundException('Contrôle introuvable.');
@@ -231,6 +411,16 @@ export class ApiService {
         take: query.pageSize,
         include: {
           site: { select: { id: true, name: true } },
+          pages: {
+            orderBy: { openedAt: 'asc' },
+            select: {
+              id: true,
+              type: true,
+              openedAt: true,
+              resolvedAt: true,
+              siteUrl: { select: { id: true, url: true, label: true } },
+            },
+          },
           firstCheck: { select: { id: true, startedAt: true, verdict: true, reason: true } },
           lastCheck: { select: { id: true, startedAt: true, verdict: true, reason: true } },
         },
@@ -243,7 +433,15 @@ export class ApiService {
   async getIncident(user: AuthenticatedUser, incidentId: string) {
     const incident = await this.prisma.incident.findFirst({
       where: { id: incidentId, site: { organizationId: user.organizationId } },
-      include: { site: true, firstCheck: true, lastCheck: true },
+      include: {
+        site: true,
+        firstCheck: true,
+        lastCheck: true,
+        pages: {
+          orderBy: { openedAt: 'asc' },
+          include: { siteUrl: { select: { id: true, url: true, label: true } } },
+        },
+      },
     });
     if (!incident) {
       throw new NotFoundException('Incident introuvable.');
@@ -262,9 +460,20 @@ export class ApiService {
     if (incident.resolvedAt) {
       throw new ConflictException('Cet incident est déjà résolu.');
     }
-    const updated = await this.prisma.incident.updateMany({
-      where: { id: incident.id, resolvedAt: null },
-      data: { resolvedAt: new Date() },
+    const now = new Date();
+    const updated = await this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+      const result = await tx.incident.updateMany({
+        where: { id: incident.id, resolvedAt: null },
+        data: { resolvedAt: now },
+      });
+      if (result.count > 0) {
+        // Les pages encore touchées sont closes avec l'incident.
+        await tx.incidentPage.updateMany({
+          where: { incidentId: incident.id, resolvedAt: null },
+          data: { resolvedAt: now },
+        });
+      }
+      return result;
     });
     if (updated.count === 0) {
       throw new ConflictException('Cet incident a déjà été modifié.');
@@ -372,7 +581,7 @@ export class ApiService {
   async getOrganization(user: AuthenticatedUser) {
     const organization = await this.prisma.organization.findUnique({
       where: { id: user.organizationId },
-      select: { id: true, name: true, slug: true, isActive: true, createdAt: true, updatedAt: true },
+      select: organizationSelect,
     });
     if (!organization) {
       throw new NotFoundException('Organisation introuvable.');
@@ -404,8 +613,15 @@ export class ApiService {
   async updateOrganization(user: AuthenticatedUser, dto: UpdateOrganizationDto) {
     return this.prisma.organization.update({
       where: { id: user.organizationId },
-      data: { name: dto.name },
-      select: { id: true, name: true, slug: true, isActive: true, createdAt: true, updatedAt: true },
+      data: {
+        name: dto.name,
+        maxUrlsPerSite: dto.maxUrlsPerSite,
+        maxSitesPerCycle: dto.maxSitesPerCycle,
+        checkIntervalMinutes: dto.checkIntervalMinutes,
+        recheckDelayMinutes: dto.recheckDelayMinutes,
+        failureThreshold: dto.failureThreshold,
+      },
+      select: organizationSelect,
     });
   }
 
@@ -526,11 +742,27 @@ export class ApiService {
         organizationId: user.organizationId,
         monitoringEnabled: true,
       },
-      select: { id: true, organizationId: true },
+      select: {
+        id: true,
+        name: true,
+        organizationId: true,
+        urls: {
+          where: { monitoringEnabled: true },
+          select: { id: true },
+          orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }],
+        },
+      },
     });
     if (sites.length !== uniqueSiteIds.length) {
       throw new NotFoundException('Un ou plusieurs sites sont introuvables ou désactivés.');
     }
+    const withoutPages = sites.find((site) => site.urls.length === 0);
+    if (withoutPages) {
+      throw new BadRequestException(`Le site « ${withoutPages.name} » n’a aucune page active.`);
+    }
+    const pages = sites.flatMap((site) =>
+      site.urls.map((page) => ({ id: page.id, siteId: site.id, organizationId: site.organizationId })),
+    );
 
     const sameKeyRun = await this.prisma.manualRun.findFirst({
       where: { organizationId: user.organizationId, idempotencyKey },
@@ -567,6 +799,7 @@ export class ApiService {
           idempotencyKey,
           siteIds: uniqueSiteIds,
           totalSites: uniqueSiteIds.length,
+          totalPages: pages.length,
         },
         select: manualRunSelect,
       });
@@ -589,10 +822,15 @@ export class ApiService {
     }
     try {
       await this.inspectQueue.addBulk(
-        sites.map((site) => ({
-          name: 'inspect-site',
-          data: { siteId: site.id, organizationId: site.organizationId, manualRunId: run.id },
-          opts: { ...defaultJobOptions, jobId: `manual-${run.id}-${site.id}` },
+        pages.map((page) => ({
+          name: 'inspect-url',
+          data: {
+            siteUrlId: page.id,
+            siteId: page.siteId,
+            organizationId: page.organizationId,
+            manualRunId: run.id,
+          },
+          opts: { ...defaultJobOptions, jobId: `manual-${run.id}-${page.id}` },
         })),
       );
     } catch {
@@ -632,6 +870,47 @@ export class ApiService {
       throw new NotFoundException('Exécution introuvable.');
     }
     return run;
+  }
+
+  /** Verrouille le site de l'organisation pour sérialiser les ajouts de pages. */
+  private async lockSite(tx: Prisma.TransactionClient, organizationId: string, siteId: string) {
+    await tx.$queryRaw`SELECT "id" FROM "Site" WHERE "id" = ${siteId} AND "organizationId" = ${organizationId} FOR UPDATE`;
+    const site = await tx.site.findFirst({
+      where: { id: siteId, organizationId },
+      select: { id: true, url: true },
+    });
+    if (!site) {
+      throw new NotFoundException('Site introuvable.');
+    }
+    return site;
+  }
+
+  private async maxUrlsPerSite(
+    db: Pick<Prisma.TransactionClient, 'organization'>,
+    organizationId: string,
+  ): Promise<number> {
+    const organization = await db.organization.findUnique({
+      where: { id: organizationId },
+      select: { maxUrlsPerSite: true },
+    });
+    if (!organization) {
+      throw new NotFoundException('Organisation introuvable.');
+    }
+    return organization.maxUrlsPerSite;
+  }
+
+  private assertSameHost(primaryUrl: string, url: string): void {
+    if (!sameHost(primaryUrl, url)) {
+      const host = new URL(primaryUrl).host;
+      throw new BadRequestException(`La page ${url} doit être sur le même domaine que le site (${host}).`);
+    }
+  }
+
+  /** `active` = pages actives déjà présentes, hors page à ajouter. */
+  private assertBelowLimit(active: number, limit: number): void {
+    if (active + 1 > limit) {
+      throw new BadRequestException(`Limite de ${limit} pages actives atteinte pour ce site.`);
+    }
   }
 
   private async requireSite(organizationId: string, siteId: string): Promise<void> {

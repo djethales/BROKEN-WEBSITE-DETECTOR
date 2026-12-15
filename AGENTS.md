@@ -36,3 +36,9 @@ the only client-facing data boundary; PostgreSQL is accessed through Prisma.
   session. Document new routes in Swagger and add focused tests.
 - User-facing messages are in simple French.
 - Review `PROMPT-INTERFACE-ADMIN-SAAS.md` for the staged delivery criteria.
+
+## Efficacité
+- Travailler de manière optimale et éviter le gaspillage de tokens : rester
+  concis, limiter les lectures et appels d’outils au nécessaire, et ne pas
+  répéter le contexte ou les résultats. Ne jamais sacrifier l’exactitude ni les
+  validations nécessaires.

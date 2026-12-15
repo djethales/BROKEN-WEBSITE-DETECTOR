@@ -14,8 +14,9 @@ jest.mock('@nestjs/common', () => {
 import { MembershipRole } from '@prisma/client';
 import { UnauthorizedException } from '@nestjs/common';
 import { AuthService } from '../src/auth/auth.service';
-import { hashPassword } from '../src/auth/password';
+import { hashPassword, verifyPassword } from '../src/auth/password';
 import type { PrismaService } from '../src/prisma/prisma.module';
+import type { OutboundMail } from '../src/mail/mail.module';
 
 describe('AuthService', () => {
   it('creates a session only for an organization membership the user has', async () => {
@@ -37,7 +38,12 @@ describe('AuthService', () => {
       membership: { findMany: jest.fn().mockResolvedValue([membership]) },
       session: { create: createSession },
     } as unknown as PrismaService;
-    const service = new AuthService(prisma, { AUTH_SESSION_TTL_HOURS: 12 });
+    const mail = { send: jest.fn() };
+    const service = new AuthService(
+      prisma,
+      { AUTH_SESSION_TTL_HOURS: 12, DASHBOARD_BASE_URL: 'http://localhost:5173' },
+      mail,
+    );
 
     await expect(
       service.login('ADMIN@example.test', 'a-long-test-password', 'org-a'),
@@ -52,5 +58,166 @@ describe('AuthService', () => {
     await expect(
       service.login('admin@example.test', 'a-long-test-password', 'org-b'),
     ).rejects.toBeInstanceOf(UnauthorizedException);
+  });
+
+  it('does not disclose or email a password reset for an unknown account', async () => {
+    const findUser = jest.fn().mockResolvedValue(null);
+    const prisma = {
+      user: { findUnique: findUser },
+      passwordResetToken: { findUnique: jest.fn(), upsert: jest.fn() },
+    } as unknown as PrismaService;
+    const mail = { send: jest.fn() };
+    const service = new AuthService(
+      prisma,
+      { AUTH_SESSION_TTL_HOURS: 12, DASHBOARD_BASE_URL: 'http://localhost:5173' },
+      mail,
+    );
+
+    await expect(service.requestPasswordReset('UNKNOWN@example.test')).resolves.toBeUndefined();
+    expect(findUser).toHaveBeenCalledWith({ where: { email: 'unknown@example.test' } });
+    expect(mail.send).not.toHaveBeenCalled();
+  });
+
+  it('stores only a token digest and emails a reset link for an existing account', async () => {
+    const user = { id: 'user-1', email: 'admin@example.test', isActive: true };
+    const upsert = jest.fn().mockResolvedValue({});
+    const mail = { send: jest.fn(async (_message: OutboundMail) => undefined) };
+    const prisma = {
+      user: { findUnique: jest.fn().mockResolvedValue(user) },
+      passwordResetToken: {
+        findUnique: jest.fn().mockResolvedValue(null),
+        upsert,
+      },
+    } as unknown as PrismaService;
+    const service = new AuthService(
+      prisma,
+      { AUTH_SESSION_TTL_HOURS: 12, DASHBOARD_BASE_URL: 'http://localhost:5173' },
+      mail,
+    );
+
+    await service.requestPasswordReset(user.email);
+
+    const savedHash = upsert.mock.calls[0][0].create.tokenHash;
+    const expiresAt = upsert.mock.calls[0][0].create.expiresAt;
+    const emailText = mail.send.mock.calls[0][0].text;
+    const resetLink = emailText.match(/https?:\/\/\S+/)?.[0];
+    expect(expiresAt.getTime()).toBeGreaterThan(Date.now() + 59 * 60 * 1000);
+    expect(expiresAt.getTime()).toBeLessThanOrEqual(Date.now() + 60 * 60 * 1000);
+    expect(resetLink).toBeDefined();
+    const token = new URL(resetLink!).searchParams.get('token');
+    expect(token).toBeTruthy();
+    expect(savedHash).not.toBe(token);
+    expect(savedHash).toMatch(/^[a-f0-9]{64}$/);
+    expect(mail.send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: [user.email],
+        text: expect.stringContaining('/reset-password?token='),
+      }),
+    );
+    expect(upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { userId: user.id },
+        create: expect.objectContaining({ userId: user.id }),
+      }),
+    );
+  });
+
+  it('does not send repeated reset emails during the cooldown', async () => {
+    const user = { id: 'user-1', email: 'admin@example.test', isActive: true };
+    const mail = { send: jest.fn() };
+    const upsert = jest.fn();
+    const prisma = {
+      user: { findUnique: jest.fn().mockResolvedValue(user) },
+      passwordResetToken: {
+        findUnique: jest.fn().mockResolvedValue({ createdAt: new Date() }),
+        upsert,
+      },
+    } as unknown as PrismaService;
+    const service = new AuthService(
+      prisma,
+      { AUTH_SESSION_TTL_HOURS: 12, DASHBOARD_BASE_URL: 'http://localhost:5173' },
+      mail,
+    );
+
+    await service.requestPasswordReset(user.email);
+
+    expect(upsert).not.toHaveBeenCalled();
+    expect(mail.send).not.toHaveBeenCalled();
+  });
+
+  it('changes the password once and revokes existing sessions when a valid token is used', async () => {
+    const resetToken = {
+      id: 'reset-1',
+      userId: 'user-1',
+      expiresAt: new Date(Date.now() + 60_000),
+      user: { isActive: true },
+    };
+    const findToken = jest.fn().mockResolvedValueOnce(resetToken).mockResolvedValueOnce(null);
+    const tokenDelete = jest.fn().mockResolvedValue({ count: 1 });
+    const userUpdate = jest.fn(async (input: { data: { passwordHash: string } }) => input);
+    const sessionUpdate = jest.fn().mockResolvedValue({ count: 1 });
+    const transaction = {
+      passwordResetToken: { deleteMany: tokenDelete },
+      user: { update: userUpdate },
+      session: { updateMany: sessionUpdate },
+    };
+    const runTransaction = jest.fn(
+      async (callback: (tx: typeof transaction) => Promise<boolean>) => callback(transaction),
+    );
+    const prisma = {
+      passwordResetToken: { findUnique: findToken },
+      $transaction: runTransaction,
+    } as unknown as PrismaService;
+    const service = new AuthService(
+      prisma,
+      { AUTH_SESSION_TTL_HOURS: 12, DASHBOARD_BASE_URL: 'http://localhost:5173' },
+      { send: jest.fn() },
+    );
+
+    await service.resetPassword('single-use-token-value', 'New secure password 123!');
+
+    expect(userUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { passwordHash: expect.any(String) } }),
+    );
+    const savedPasswordHash = userUpdate.mock.calls[0][0].data.passwordHash;
+    await expect(verifyPassword('New secure password 123!', savedPasswordHash)).resolves.toBe(true);
+    expect(sessionUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { membership: { userId: resetToken.userId }, revokedAt: null },
+      }),
+    );
+    expect(tokenDelete).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ id: resetToken.id, expiresAt: expect.any(Object) }),
+      }),
+    );
+    await expect(
+      service.resetPassword('single-use-token-value', 'New secure password 123!'),
+    ).rejects.toThrow('invalide ou expiré');
+    expect(userUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects an expired reset token before updating the password', async () => {
+    const prisma = {
+      passwordResetToken: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'expired-reset',
+          userId: 'user-1',
+          expiresAt: new Date(Date.now() - 1_000),
+          user: { isActive: true },
+        }),
+      },
+      $transaction: jest.fn(),
+    } as unknown as PrismaService;
+    const service = new AuthService(
+      prisma,
+      { AUTH_SESSION_TTL_HOURS: 12, DASHBOARD_BASE_URL: 'http://localhost:5173' },
+      { send: jest.fn() },
+    );
+
+    await expect(
+      service.resetPassword('expired-token-value', 'New secure password 123!'),
+    ).rejects.toThrow('invalide ou expiré');
+    expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 });

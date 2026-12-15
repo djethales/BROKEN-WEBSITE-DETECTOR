@@ -4,6 +4,8 @@ services:
       context: .
       dockerfile: Dockerfile.api
     env_file: .env
+    environment:
+      CORS_ORIGINS: http://localhost:5173
     depends_on:
       postgres:
         condition: service_healthy
@@ -12,12 +14,24 @@ services:
     command: sh -c "npx prisma migrate deploy && node dist/main.api.js"
     ports:
       - "3000:3000"
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    environment:
+      VITE_API_PROXY_TARGET: http://api:3000
+    depends_on:
+      - api
+    ports:
+      - "5173:5173"
   worker:
     build:
       context: .
       dockerfile: Dockerfile.worker
     env_file: .env
     command: sh -c "npx prisma migrate deploy && node dist/main.worker.js"
+    volumes:
+      - ./exports:/app/exports
     depends_on:
       postgres:
         condition: service_healthy

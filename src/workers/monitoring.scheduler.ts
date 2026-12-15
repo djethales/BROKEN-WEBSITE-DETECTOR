@@ -9,9 +9,9 @@ import {
   QUEUE_INSPECT,
   QUEUE_SYNC,
 } from '../queues/queues';
-import { dispatchDueSites } from './dispatch-due-sites';
+import { dispatchDuePages, type DuePage } from './dispatch-due-sites';
 
-type SchedulerEnv = Pick<Env, 'SYNC_INTERVAL_CRON' | 'BATCH_INTERVAL_CRON' | 'BATCH_SIZE'>;
+type SchedulerEnv = Pick<Env, 'SYNC_INTERVAL_CRON' | 'BATCH_INTERVAL_CRON'>;
 
 @Injectable()
 export class MonitoringScheduler implements OnModuleInit {
@@ -42,23 +42,58 @@ export class MonitoringScheduler implements OnModuleInit {
   }
 
   async enqueueDueSites(): Promise<{ queued: number; skipped: number }> {
-    const sites = await this.prisma.site.findMany({
-      where: {
-        monitoringEnabled: true,
-        currentState: { not: 'MAINTENANCE' },
-        nextCheckAt: { lte: new Date() },
-      },
-      orderBy: [{ nextCheckAt: 'asc' }, { id: 'asc' }],
-      take: this.env.BATCH_SIZE,
-      select: { id: true, organizationId: true },
-    });
+    const now = new Date();
+    const pages = await this.prisma.$queryRaw<DuePage[]>`
+      WITH due_sites AS (
+        SELECT
+          page."organizationId",
+          page."siteId",
+          MIN(page."nextCheckAt") AS "firstDueAt"
+        FROM "SiteUrl" AS page
+        INNER JOIN "Site" AS site
+          ON site."id" = page."siteId"
+          AND site."organizationId" = page."organizationId"
+        WHERE page."monitoringEnabled" = true
+          AND page."nextCheckAt" <= ${now}
+          AND site."monitoringEnabled" = true
+          AND site."currentState" <> 'MAINTENANCE'
+        GROUP BY page."organizationId", page."siteId"
+      ),
+      ranked_sites AS (
+        SELECT
+          due."organizationId",
+          due."siteId",
+          organization."maxSitesPerCycle",
+          ROW_NUMBER() OVER (
+            PARTITION BY due."organizationId"
+            ORDER BY due."firstDueAt", due."siteId"
+          ) AS "siteRank"
+        FROM due_sites AS due
+        INNER JOIN "Organization" AS organization
+          ON organization."id" = due."organizationId"
+      )
+      SELECT page."id", page."siteId", page."organizationId"
+      FROM "SiteUrl" AS page
+      INNER JOIN ranked_sites AS selected
+        ON selected."organizationId" = page."organizationId"
+        AND selected."siteId" = page."siteId"
+      INNER JOIN "Site" AS site
+        ON site."id" = page."siteId"
+        AND site."organizationId" = page."organizationId"
+      WHERE selected."siteRank" <= selected."maxSitesPerCycle"
+        AND page."monitoringEnabled" = true
+        AND page."nextCheckAt" <= ${now}
+        AND site."monitoringEnabled" = true
+        AND site."currentState" <> 'MAINTENANCE'
+      ORDER BY page."organizationId", page."nextCheckAt", page."id"
+    `;
 
-    const result = await dispatchDueSites(sites, {
+    const result = await dispatchDuePages(pages, {
       getJob: (jobId) => this.inspectQueue.getJob(jobId),
-      add: (jobId, siteId, organizationId) =>
+      add: (jobId, page) =>
         this.inspectQueue.add(
-          'inspect-site',
-          { siteId, organizationId },
+          'inspect-url',
+          { siteUrlId: page.id, siteId: page.siteId, organizationId: page.organizationId },
           { ...defaultJobOptions, jobId },
         ),
     });
@@ -67,4 +102,3 @@ export class MonitoringScheduler implements OnModuleInit {
     return result;
   }
 }
-

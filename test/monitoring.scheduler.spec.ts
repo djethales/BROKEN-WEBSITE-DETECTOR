@@ -1,18 +1,30 @@
-import { dispatchDueSites } from '../src/workers/dispatch-due-sites';
+jest.mock('@nestjs/bullmq', () => ({ InjectQueue: () => () => undefined }));
+jest.mock('@nestjs/common', () => ({
+  Inject: () => () => undefined,
+  Injectable: () => (target: object) => target,
+  Logger: class {
+    log(): void {}
+  },
+}));
+jest.mock('../src/config/env', () => ({ ENV: Symbol('ENV') }));
+jest.mock('../src/prisma/prisma.module', () => ({ PrismaService: class {} }));
 
-describe('dispatchDueSites', () => {
-  it('replaces failed jobs and skips active jobs', async () => {
-    const dueSites = [
-      { id: 'active-site', organizationId: 'org-a' },
-      { id: 'failed-site', organizationId: 'org-a' },
-      { id: 'new-site', organizationId: 'org-b' },
+import { dispatchDuePages, type DuePage } from '../src/workers/dispatch-due-sites';
+import { MonitoringScheduler } from '../src/workers/monitoring.scheduler';
+
+describe('dispatchDuePages', () => {
+  it('replaces failed jobs and skips active jobs, one job per page', async () => {
+    const duePages: DuePage[] = [
+      { id: 'active-page', siteId: 'site-a', organizationId: 'org-a' },
+      { id: 'failed-page', siteId: 'site-a', organizationId: 'org-a' },
+      { id: 'new-page', siteId: 'site-b', organizationId: 'org-b' },
     ];
     const jobs: Record<string, { getState: () => Promise<string>; remove: jest.Mock }> = {
-      'inspect-active-site': {
+      'inspect-url-active-page': {
         getState: jest.fn().mockResolvedValue('waiting'),
         remove: jest.fn(),
       },
-      'inspect-failed-site': {
+      'inspect-url-failed-page': {
         getState: jest.fn().mockResolvedValue('failed'),
         remove: jest.fn().mockResolvedValue(undefined),
       },
@@ -21,24 +33,38 @@ describe('dispatchDueSites', () => {
       getJob: jest.fn(async (jobId: string) => jobs[jobId]),
       add: jest.fn().mockResolvedValue(undefined),
     };
-    await expect(
-      dispatchDueSites(dueSites, {
-        getJob: queue.getJob,
-        add: (jobId, siteId, organizationId) => queue.add(jobId, siteId, organizationId),
-      }),
-    ).resolves.toEqual({ queued: 2, skipped: 1 });
-    expect(jobs['inspect-failed-site']?.remove).toHaveBeenCalledTimes(1);
-    expect(queue.add).toHaveBeenNthCalledWith(
-      1,
-      'inspect-failed-site',
-      'failed-site',
-      'org-a',
+    await expect(dispatchDuePages(duePages, queue)).resolves.toEqual({ queued: 2, skipped: 1 });
+    expect(jobs['inspect-url-failed-page']?.remove).toHaveBeenCalledTimes(1);
+    expect(queue.add).toHaveBeenNthCalledWith(1, 'inspect-url-failed-page', duePages[1]);
+    expect(queue.add).toHaveBeenNthCalledWith(2, 'inspect-url-new-page', duePages[2]);
+  });
+});
+
+describe('MonitoringScheduler', () => {
+  it('queues the pages returned by the per-organization site selection query', async () => {
+    const pages: DuePage[] = [
+      { id: 'page-a', siteId: 'site-a', organizationId: 'org-a' },
+      { id: 'page-b', siteId: 'site-a', organizationId: 'org-a' },
+      { id: 'page-c', siteId: 'site-b', organizationId: 'org-b' },
+    ];
+    const queryRaw = jest.fn().mockResolvedValue(pages);
+    const inspectQueue = {
+      getJob: jest.fn().mockResolvedValue(undefined),
+      add: jest.fn().mockResolvedValue(undefined),
+    };
+    const scheduler = new MonitoringScheduler(
+      { SYNC_INTERVAL_CRON: '0 * * * *', BATCH_INTERVAL_CRON: '* * * * *' } as never,
+      { $queryRaw: queryRaw } as never,
+      {} as never,
+      {} as never,
+      inspectQueue as never,
     );
-    expect(queue.add).toHaveBeenNthCalledWith(
-      2,
-      'inspect-new-site',
-      'new-site',
-      'org-b',
-    );
+
+    await expect(scheduler.enqueueDueSites()).resolves.toEqual({ queued: 3, skipped: 0 });
+
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+    expect(String(queryRaw.mock.calls[0][0])).toContain('ROW_NUMBER() OVER');
+    expect(String(queryRaw.mock.calls[0][0])).toContain('"maxSitesPerCycle"');
+    expect(inspectQueue.add).toHaveBeenCalledTimes(3);
   });
 });

@@ -60,6 +60,8 @@ export const fieldMapSchema = z.object({
   externalId: z.string().min(1),
   name: z.string().min(1),
   url: z.string().min(1),
+  /** Pages supplémentaires : ["https://…"] ou [{ "url": "…", "label": "…" }]. */
+  urls: z.string().optional(),
   sourceStatus: z.string().min(1),
   clientName: z.string().optional(),
   alertEmails: z.string().optional(),
@@ -81,6 +83,7 @@ const DEFAULT_FIELD_MAP: FieldMap = {
   externalId: 'id',
   name: 'name',
   url: 'url',
+  urls: 'urls',
   sourceStatus: 'status',
   clientName: 'client',
   alertEmails: 'contactEmail',
@@ -119,7 +122,7 @@ export const envSchema = z.object({
         }),
       'CORS_ORIGINS doit contenir des origines HTTP(S) exactes séparées par des virgules',
     ),
-  DASHBOARD_BASE_URL: z.string().optional().default('http://localhost:5173'),
+  DASHBOARD_BASE_URL: z.string().url().optional().default('http://localhost:5173'),
   DATABASE_URL: z.string().min(1),
   REDIS_URL: z.string().min(1),
   SITES_ENDPOINT_URL: z.string().url(),
@@ -193,16 +196,27 @@ export const envSchema = z.object({
   MAIL_FROM: z.string().optional().default('monitor@localhost'),
   ADMIN_ALERT_EMAIL: z.string().email(),
   AUTH_SESSION_TTL_HOURS: intEnv(12, 1).pipe(z.number().max(720)),
-  BATCH_SIZE: intEnv(10, 1),
   BATCH_INTERVAL_CRON: z.string().optional().default('* * * * *'),
   SYNC_INTERVAL_CRON: z.string().optional().default('0 * * * *'),
-  CHECK_INTERVAL_MINUTES: intEnv(60, 1),
-  RECHECK_DELAY_MINUTES: intEnv(2, 1),
-  FAILURE_THRESHOLD: intEnv(2, 1),
   CYCLE_STALE_MINUTES: intEnv(15, 1),
   VISIBLE_TEXT_MIN_LENGTH: intEnv(20, 0),
   CHECK_RETENTION_DAYS: intEnv(30, 1),
   BROWSER_RESTART_EVERY: intEnv(50, 1),
+}).superRefine((env, ctx) => {
+  if (env.NODE_ENV === 'production' && env.MAIL_PROVIDER === 'console') {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['MAIL_PROVIDER'],
+      message: 'Un fournisseur de courriel doit être configuré en production.',
+    });
+  }
+  if (env.MAIL_PROVIDER !== 'console' && !env.MAIL_API_KEY.trim()) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['MAIL_API_KEY'],
+      message: 'MAIL_API_KEY est requis avec le fournisseur de courriel sélectionné.',
+    });
+  }
 });
 
 export type Env = z.infer<typeof envSchema>;

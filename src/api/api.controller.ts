@@ -9,8 +9,9 @@ import {
   Patch,
   Post,
   Query,
+  StreamableFile,
 } from '@nestjs/common';
-import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiCookieAuth, ApiOperation, ApiProduces, ApiTags } from '@nestjs/swagger';
 import { MembershipRole } from '@prisma/client';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { Roles } from '../auth/roles.decorator';
@@ -28,10 +29,12 @@ import {
   PaginationDto,
   RuleQueryDto,
   SiteQueryDto,
+  SiteUrlInputDto,
   UpdateMemberDto,
   UpdateOrganizationDto,
   UpdateRuleDto,
   UpdateSiteDto,
+  UpdateSiteUrlDto,
 } from './api.dto';
 import { ApiService } from './api.service';
 
@@ -81,6 +84,57 @@ export class ApiController {
   @HttpCode(200)
   deactivateSite(@CurrentUser() user: AuthenticatedUser, @Param('siteId') siteId: string) {
     return this.api.deactivateSite(user, siteId);
+  }
+
+  @Get('sites/:siteId/urls')
+  @ApiOperation({ summary: 'Pages du site, actives et désactivées (la principale en premier)' })
+  listSiteUrls(@CurrentUser() user: AuthenticatedUser, @Param('siteId') siteId: string) {
+    return this.api.listSiteUrls(user, siteId);
+  }
+
+  @Post('sites/:siteId/urls')
+  @Roles(...WRITE_ROLES)
+  @ApiOperation({
+    summary: 'Ajouter une page au site',
+    description:
+      'Même hôte exact que l’URL principale, dans la limite maxUrlsPerSite de l’organisation. ' +
+      'La page est d’origine MANUAL : la synchronisation ne la modifie jamais.',
+  })
+  addSiteUrl(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('siteId') siteId: string,
+    @Body() dto: SiteUrlInputDto,
+  ) {
+    return this.api.addSiteUrl(user, siteId, dto);
+  }
+
+  @Patch('sites/:siteId/urls/:siteUrlId')
+  @Roles(...WRITE_ROLES)
+  @ApiOperation({
+    summary: 'Modifier le libellé ou réactiver/désactiver une page',
+    description:
+      'Une page secondaire modifiée à la main passe en origine MANUAL. ' +
+      'La page principale ne peut pas être désactivée.',
+  })
+  updateSiteUrl(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('siteId') siteId: string,
+    @Param('siteUrlId') siteUrlId: string,
+    @Body() dto: UpdateSiteUrlDto,
+  ) {
+    return this.api.updateSiteUrl(user, siteId, siteUrlId, dto);
+  }
+
+  @Delete('sites/:siteId/urls/:siteUrlId')
+  @Roles(...WRITE_ROLES)
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Désactiver une page (jamais supprimée)' })
+  deactivateSiteUrl(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('siteId') siteId: string,
+    @Param('siteUrlId') siteUrlId: string,
+  ) {
+    return this.api.deactivateSiteUrl(user, siteId, siteUrlId);
   }
 
   @Get('sites/:siteId/checks')
@@ -163,8 +217,30 @@ export class ApiController {
     return this.api.getOrganization(user);
   }
 
+  @Get('organization/notifications.csv')
+  @Roles(...ADMIN_ROLES)
+  @ApiProduces('text/csv')
+  @ApiOperation({
+    summary: 'Exporter l’historique CSV des contrôles de l’organisation',
+    description: 'Téléchargement réservé aux rôles OWNER et ADMIN.',
+  })
+  async exportOrganizationNotificationsCsv(
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<StreamableFile> {
+    const csv = await this.api.exportOrganizationSiteHistoryCsv(user);
+    return new StreamableFile(Buffer.from(csv, 'utf8'), {
+      type: 'text/csv; charset=utf-8',
+      disposition: `attachment; filename="notifications-${user.organizationId}.csv"`,
+    });
+  }
+
   @Patch('organization')
   @Roles(...ADMIN_ROLES)
+  @ApiOperation({
+    summary: 'Modifier les paramètres de l’organisation',
+    description:
+      'Permet de modifier les limites de surveillance, la fréquence des contrôles et le seuil d’échecs.',
+  })
   updateOrganization(
     @CurrentUser() user: AuthenticatedUser,
     @Body() dto: UpdateOrganizationDto,
