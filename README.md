@@ -216,8 +216,8 @@ invalide empêche l'application de démarrer.
 ## Lancement avec Docker
 
 Prérequis : Docker Desktop et Docker Compose sous Windows, ou Docker Engine et
-Docker Compose sous Linux ; les ports `3000`, `5432` et `6379` doivent être
-disponibles.
+Docker Compose sous Linux ; les ports `3000`, `5173`, `5432` et `6379` doivent
+être disponibles.
 
 Sous PowerShell :
 
@@ -239,8 +239,8 @@ npm run build
 docker compose up --build
 ```
 
-Les migrations Prisma sont appliquées au démarrage des conteneurs. Vérifier
-l'API avec :
+Les migrations Prisma sont appliquées au démarrage des conteneurs. Ouvrir le
+frontend sur `http://localhost:5173` et vérifier l'API avec :
 
 ```text
 http://localhost:3000/health
