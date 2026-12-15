@@ -6,6 +6,11 @@ services:
     env_file: .env
     environment:
       CORS_ORIGINS: http://localhost:5173
+      # Seul le proxy du frontend peut transmettre l'IP du client.
+      TRUSTED_PROXIES: 172.30.250.10
+    networks:
+      - default
+      - edge
     depends_on:
       postgres:
         condition: service_healthy
@@ -20,6 +25,9 @@ services:
       dockerfile: Dockerfile
     environment:
       VITE_API_PROXY_TARGET: http://api:3000
+    networks:
+      edge:
+        ipv4_address: 172.30.250.10
     depends_on:
       - api
     ports:
@@ -61,6 +69,13 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+networks:
+  # Adresse fixe du frontend, pour que l'API reconnaisse son proxy.
+  edge:
+    ipam:
+      config:
+        - subnet: 172.30.250.0/28
 
 volumes:
   postgres-data:

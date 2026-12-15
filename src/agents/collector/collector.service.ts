@@ -46,7 +46,12 @@ export class CollectorService {
   ): Promise<{ upserted: number; disabled: number }> {
     const organizationId = organization.id;
     const existing = await this.prisma.site.findMany({
-      where: { organizationId },
+      // Les sites créés ou importés par un utilisateur n'appartiennent pas à la
+      // source : leur absence de celle-ci ne doit pas les désactiver.
+      where: {
+        organizationId,
+        NOT: { externalId: { startsWith: 'api-' }, sourceStatus: 'manual' },
+      },
       select: { id: true, externalId: true, currentState: true, consecutiveFailures: true },
     });
     const plan = planSync(existing, mapped.sites, this.env.SOURCE_STATUS_MAP, mapped.skipped);

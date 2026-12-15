@@ -11,3 +11,4 @@ dashboard/dist/
 Thumbs.db
 extension/*.zip
 todo.txt
+/certs/

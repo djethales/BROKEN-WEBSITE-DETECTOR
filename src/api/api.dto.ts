@@ -21,6 +21,11 @@ import {
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IncidentType, MembershipRole, SiteState, Verdict } from '@prisma/client';
+import {
+  SITE_URL_MAX_LENGTH,
+  SITE_URL_MESSAGE,
+  SITE_URL_OPTIONS,
+} from '../sites/site-url.validation';
 
 export class PaginationDto {
   @IsOptional()
@@ -58,8 +63,8 @@ export class SiteQueryDto extends PaginationDto {
 
 export class SiteUrlInputDto {
   @ApiProperty({ example: 'https://www.exemple.fr/contact', description: 'Même hôte exact que l’URL principale.' })
-  @IsUrl({ protocols: ['http', 'https'], require_protocol: true })
-  @MaxLength(2048)
+  @IsUrl(SITE_URL_OPTIONS, { message: SITE_URL_MESSAGE })
+  @MaxLength(SITE_URL_MAX_LENGTH)
   url!: string;
 
   @ApiPropertyOptional({ example: 'Contact', maxLength: 120 })
@@ -87,8 +92,8 @@ export class CreateSiteDto {
   @Length(1, 120)
   name!: string;
 
-  @IsUrl({ protocols: ['http', 'https'], require_protocol: true })
-  @MaxLength(2048)
+  @IsUrl(SITE_URL_OPTIONS, { message: SITE_URL_MESSAGE })
+  @MaxLength(SITE_URL_MAX_LENGTH)
   url!: string;
 
   @ApiPropertyOptional({
@@ -127,8 +132,8 @@ export class UpdateSiteDto {
   name?: string;
 
   @IsOptional()
-  @IsUrl({ protocols: ['http', 'https'], require_protocol: true })
-  @MaxLength(2048)
+  @IsUrl(SITE_URL_OPTIONS, { message: SITE_URL_MESSAGE })
+  @MaxLength(SITE_URL_MAX_LENGTH)
   url?: string;
 
   @IsOptional()

@@ -329,6 +329,353 @@ Supprimer également les données PostgreSQL :
 docker compose down -v
 ```
 
+## Mise en production
+
+Ce guide décrit, dans l’ordre, les actions à effectuer pour déployer
+l’application correctement et de façon sécurisée sur un serveur Linux. Remplacez
+partout `monitor.exemple.fr` par votre domaine.
+
+Le fichier `docker-compose.yml` seul est prévu pour le **développement**. Ne le
+mettez pas en ligne tel quel :
+
+| Point | Développement | Production |
+|---|---|---|
+| Frontend | serveur Vite, port `5173` | fichiers compilés, servis par Nginx |
+| API | ouverte sur le port `3000` | accessible seulement via Nginx |
+| Échanges | HTTP, lisibles sur le réseau | HTTPS |
+| Mot de passe PostgreSQL | `monitor`, connu | fort, uniquement dans `.env` |
+| Courriels | affichés dans les logs | envoyés par Resend ou Brevo |
+
+Les fichiers `docker-compose.prod.yml` et `nginx.prod.conf` ci-dessous sont des
+exemples **à créer sur le serveur** : ils ne sont pas fournis dans le dépôt.
+Essayez d’abord le déploiement sur un serveur de test.
+
+### 1. Préparer le serveur
+
+- Prévoir un serveur Linux à jour, avec une IP fixe et au moins 4 Go de RAM
+  (le worker peut en utiliser 1,5 Go à lui seul).
+- Installer Docker Engine, Docker Compose 2.24.4 ou plus récent, Git et
+  Node.js 22 ou plus récent.
+- Faire pointer le domaine vers l’IP du serveur (enregistrement DNS `A`).
+- Se connecter en SSH avec une clé, puis désactiver la connexion SSH par mot de
+  passe et celle de `root`.
+- Activer les mises à jour de sécurité automatiques du système.
+- N’ouvrir que les ports nécessaires dans le pare-feu : SSH, `80` et `443`.
+
+Attention : un port publié par Docker peut contourner les règles `ufw`. La vraie
+protection est de ne pas publier les ports internes, comme à l’étape 3.
+Utilisez aussi le pare-feu de l’hébergeur s’il en propose un.
+
+### 2. Créer `.env` et protéger les secrets
+
+Générer une valeur différente pour chaque secret :
+
+```bash
+openssl rand -hex 32
+```
+
+Copier `.env.example` vers `.env`, puis renseigner au minimum :
+
+```env
+NODE_ENV=production
+POSTGRES_PASSWORD=<secret-1>
+DATABASE_URL=postgresql://monitor:<secret-1>@postgres:5432/monitor?schema=public
+MONITOR_TOKEN=<secret-2>
+SITES_ENDPOINT_URL=https://votre-endpoint/sites.json
+SITES_ENDPOINT_TOKEN=<jeton-de-votre-endpoint-si-necessaire>
+MAIL_PROVIDER=resend
+MAIL_API_KEY=<cle-du-fournisseur>
+MAIL_FROM=monitor@exemple.fr
+ADMIN_ALERT_EMAIL=admin@exemple.fr
+```
+
+Limiter ensuite la lecture du fichier à son propriétaire :
+
+```bash
+chmod 600 .env
+```
+
+- `POSTGRES_PASSWORD` et le mot de passe de `DATABASE_URL` doivent être
+  identiques. `POSTGRES_PASSWORD` ne s’applique qu’à la création de la base : sur
+  une base existante, changer d’abord le mot de passe avec `ALTER USER`.
+- `MAIL_PROVIDER` vaut `resend` ou `brevo`. Avec `console`, l’application refuse
+  de démarrer en production. Configurer SPF et DKIM pour le domaine d’envoi,
+  sinon les courriels risquent d’arriver en indésirables.
+- `NODE_ENV=production` réserve le cookie de session au HTTPS : sans HTTPS, la
+  connexion ne fonctionne pas.
+- Ne jamais commiter `.env`, ni réutiliser les secrets de développement. Un
+  secret qui a été partagé ou écrit en clair ailleurs doit être remplacé.
+
+### 3. Créer `docker-compose.prod.yml`
+
+Ce fichier complète `docker-compose.yml` et remplace seulement les réglages de
+développement :
+
+```yaml
+x-production: &production
+  restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "5"
+
+services:
+  api:
+    <<: *production
+    ports: !reset []
+    environment:
+      NODE_ENV: production
+      CORS_ORIGINS: https://monitor.exemple.fr
+      DASHBOARD_BASE_URL: https://monitor.exemple.fr
+  worker:
+    <<: *production
+    environment:
+      NODE_ENV: production
+  frontend:
+    <<: *production
+    build: !reset null
+    image: nginx:1.28-alpine
+    ports: !override
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./frontend/dist:/usr/share/nginx/html:ro
+      - ./nginx.prod.conf:/etc/nginx/conf.d/default.conf:ro
+      - /etc/letsencrypt:/etc/letsencrypt:ro
+  postgres:
+    <<: *production
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD manquant}
+  redis:
+    <<: *production
+```
+
+- `ports: !reset []` ferme le port `3000`. Ne jamais publier les ports de
+  PostgreSQL (`5432`) et de Redis (`6379`) : Redis n’a pas de mot de passe.
+- `CORS_ORIGINS` et `DASHBOARD_BASE_URL` sont l’adresse publique exacte du
+  frontend, sans `/` final. Sinon, la connexion est refusée et les liens de
+  réinitialisation sont faux. `CORS_ORIGINS` se règle ici et non dans `.env`,
+  car `docker-compose.yml` lui donne déjà une valeur.
+- `logging` évite que les journaux remplissent le disque.
+
+### 4. Créer `nginx.prod.conf`
+
+```nginx
+server_tokens off;
+
+server {
+  listen 80;
+  server_name monitor.exemple.fr;
+  return 301 https://monitor.exemple.fr$request_uri;
+}
+
+server {
+  listen 443 ssl;
+  server_name monitor.exemple.fr;
+
+  ssl_certificate /etc/letsencrypt/live/monitor.exemple.fr/fullchain.pem;
+  ssl_certificate_key /etc/letsencrypt/live/monitor.exemple.fr/privkey.pem;
+  ssl_protocols TLSv1.2 TLSv1.3;
+
+  add_header Strict-Transport-Security "max-age=31536000" always;
+  add_header X-Content-Type-Options "nosniff" always;
+  add_header X-Frame-Options "DENY" always;
+  add_header Referrer-Policy "no-referrer" always;
+
+  # Les fichiers importés font 5 Mo au maximum.
+  client_max_body_size 6m;
+  root /usr/share/nginx/html;
+
+  location /api/v1/ {
+    proxy_pass http://api:3000;
+    proxy_set_header Host $host;
+    # Remplace la valeur envoyée par le client : ne pas la recopier.
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+  }
+
+  location / {
+    # Le lien de réinitialisation contient un jeton : ne pas le journaliser.
+    access_log off;
+    try_files $uri /index.html;
+  }
+}
+```
+
+Seul `/api/v1/` est transmis à l’API : `/health` et Swagger (`/docs`) restent
+internes. `Strict-Transport-Security` oblige les navigateurs à utiliser HTTPS
+pendant un an ; ne l’activez qu’une fois le HTTPS fonctionnel.
+
+### 5. Obtenir le certificat HTTPS
+
+Installer Certbot sur le serveur. Le port `80` doit être libre et le domaine
+doit déjà pointer vers le serveur :
+
+```bash
+sudo certbot certonly --standalone -d monitor.exemple.fr
+```
+
+Le renouvellement a besoin du port `80`, occupé ensuite par Nginx. Créer deux
+scripts exécutables (`chmod +x`), en adaptant le chemin du projet :
+
+```bash
+#!/bin/sh
+# /etc/letsencrypt/renewal-hooks/pre/monitor.sh
+cd /opt/broken-website-detector
+docker compose -f docker-compose.yml -f docker-compose.prod.yml stop frontend
+```
+
+```bash
+#!/bin/sh
+# /etc/letsencrypt/renewal-hooks/post/monitor.sh
+cd /opt/broken-website-detector
+docker compose -f docker-compose.yml -f docker-compose.prod.yml start frontend
+```
+
+Le site est coupé quelques secondes pendant le renouvellement. Une fois
+l’application démarrée (étape 7), tester avec
+`sudo certbot renew --dry-run`, puis vérifier que le site
+répond de nouveau et que la tâche de renouvellement automatique est active.
+
+### 6. Vérifier l’IP des clients (limitation de débit)
+
+La [limitation de débit](#limitation-de-débit) dépend de la vraie IP des
+visiteurs :
+
+- **Configuration ci-dessus :** rien à changer. Nginx reprend l’adresse fixe
+  `172.30.250.10`, déjà déclarée dans `TRUSTED_PROXIES`.
+- **Autre proxy devant l’API :** mettre dans `TRUSTED_PROXIES` (section `api` de
+  `docker-compose.prod.yml`) l’adresse exacte du proxy, telle que l’API la voit.
+- **CDN ou répartiteur de charge devant Nginx :** configurer aussi
+  `set_real_ip_from` et `real_ip_header` dans Nginx avec les plages du
+  fournisseur.
+- Ne jamais utiliser une plage large comme `0.0.0.0/0` : un client pourrait
+  falsifier son IP et contourner les limites. À l’inverse, si le proxy n’est pas
+  déclaré, tous les visiteurs partagent la même limite de connexion.
+- Si le réseau `172.30.250.0/28` est déjà utilisé sur le serveur, le changer dans
+  `docker-compose.yml`, avec l’adresse du frontend et `TRUSTED_PROXIES`.
+
+### 7. Démarrer et créer le premier propriétaire
+
+```bash
+npm --prefix frontend ci
+npm --prefix frontend run build
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+docker compose -f docker-compose.yml -f docker-compose.prod.yml ps
+```
+
+Toujours indiquer les deux fichiers : sans `docker-compose.prod.yml`, Compose
+relance la configuration de développement. Pour éviter l’oubli dans un terminal :
+
+```bash
+export COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml
+```
+
+Les commandes `docker compose` qui suivent supposent que cette variable est
+définie. Les migrations sont appliquées au démarrage. Créer ensuite le premier
+propriétaire, une seule fois, avec un mot de passe unique :
+
+```bash
+read -r -p "Courriel administrateur : " BOOTSTRAP_ADMIN_EMAIL
+read -r -s -p "Mot de passe (12 caractères minimum) : " BOOTSTRAP_ADMIN_PASSWORD
+export BOOTSTRAP_ADMIN_EMAIL BOOTSTRAP_ADMIN_PASSWORD
+docker compose exec -e BOOTSTRAP_ADMIN_EMAIL -e BOOTSTRAP_ADMIN_PASSWORD \
+  api node dist/cli/create-admin.js
+unset BOOTSTRAP_ADMIN_EMAIL BOOTSTRAP_ADMIN_PASSWORD
+```
+
+Donner ensuite à chaque membre le rôle le plus limité qui lui suffit : `VIEWER`
+pour consulter, `OPERATOR` pour gérer les sites et lancer des contrôles, `ADMIN`
+et `OWNER` seulement pour administrer.
+
+### 8. Contrôler avant d’ouvrir l’accès
+
+- [ ] `https://monitor.exemple.fr` s’affiche et HTTP redirige vers HTTPS.
+- [ ] Depuis une autre machine, seuls SSH, `80` et `443` répondent. Les ports
+      `3000`, `5173`, `5432` et `6379` sont fermés.
+- [ ] La connexion fonctionne et le cookie `monitor_session` est marqué
+      `Secure` et `HttpOnly` dans le navigateur.
+- [ ] Le courriel de réinitialisation arrive et son lien ouvre le bon domaine.
+- [ ] Six connexions ratées avec la même adresse courriel donnent un `429`,
+      et un autre réseau peut toujours se connecter.
+- [ ] Un compte `VIEWER` ne peut rien modifier.
+- [ ] Un contrôle manuel se termine et apparaît dans le tableau de bord.
+- [ ] L’API est saine, la commande suivante affiche `200` :
+      `docker compose exec api node -e "fetch('http://localhost:3000/health').then(r=>console.log(r.status))"`
+- [ ] `npm audit --omit=dev` ne signale pas de faille importante.
+- [ ] L’IP fixe du serveur est autorisée chez les clients protégés par un
+      anti-bot.
+
+### 9. Sauvegarder et restaurer
+
+Créer une sauvegarde :
+
+```bash
+umask 077
+docker compose exec -T postgres pg_dump -U monitor -Fc monitor > "monitor-$(date +%F).dump"
+```
+
+- Automatiser cette commande chaque jour, par exemple avec `cron`, en indiquant
+  les deux fichiers Compose.
+- Copier les sauvegardes chiffrées hors du serveur et supprimer les plus
+  anciennes. Conserver aussi une copie de `.env` dans un coffre de secrets.
+- Tester régulièrement une restauration dans une base séparée :
+
+```bash
+docker compose exec -T postgres createdb -U monitor monitor_test
+docker compose exec -T postgres pg_restore -U monitor --no-owner -d monitor_test < monitor-AAAA-MM-JJ.dump
+docker compose exec -T postgres dropdb -U monitor monitor_test
+```
+
+Ne jamais exécuter `docker compose down -v` : cette commande supprime la base.
+Redis n’est pas sauvegardé : s’il est recréé, les contrôles en attente et les
+compteurs de limitation sont perdus, mais pas l’historique.
+
+### 10. Mettre à jour
+
+1. Faire une sauvegarde.
+2. Récupérer la nouvelle version avec `git pull`.
+3. Relancer les commandes de démarrage de l’étape 7, sans recréer le
+   propriétaire.
+4. Après un changement de `frontend/dist` ou de `nginx.prod.conf`, exécuter
+   `docker compose restart frontend`. Après un changement de `.env`, exécuter
+   `docker compose up -d` (un simple `restart` ne relit pas ce fichier).
+5. Refaire les contrôles essentiels de l’étape 8.
+
+En cas de problème, revenir au code précédent ne suffit pas toujours : les
+migrations ne s’annulent pas automatiquement. Il peut falloir restaurer la
+sauvegarde. Mettre aussi à jour régulièrement le système et les images Docker.
+
+### 11. Surveiller
+
+- Surveiller depuis un autre serveur que `https://monitor.exemple.fr` répond et
+  que le certificat n’expire pas bientôt.
+- Consulter les journaux avec `docker compose logs -f api worker`.
+- Suivre l’espace disque et la mémoire, surtout ceux du worker.
+- En cas de compromission supposée, changer tous les secrets de `.env` et les
+  mots de passe concernés, puis examiner les journaux.
+
+### 12. Limites de sécurité à connaître
+
+Ces points ne sont pas gérés par l’application aujourd’hui :
+
+- **Adresses internes :** l’application n’interdit pas de surveiller une IP
+  privée. Un membre `OPERATOR` ou supérieur pourrait donc faire visiter au worker
+  une adresse interne du serveur ou de l’hébergeur. Ne donner ce rôle qu’à des
+  personnes de confiance et, chez un hébergeur cloud, bloquer l’accès des
+  conteneurs au service de métadonnées :
+  `sudo iptables -I DOCKER-USER -d 169.254.169.254 -j DROP` (règle à rendre
+  persistante au redémarrage).
+- **Historique :** `CHECK_RETENTION_DAYS` existe mais aucune purge n’est
+  effectuée. La base grossit avec le temps : surveiller l’espace disque.
+- **Conteneurs :** l’API et le worker s’exécutent en `root` dans leur conteneur.
+  Ne pas leur donner accès au socket Docker ni à des dossiers sensibles.
+- **Connexion :** il n’y a pas de double authentification. Imposer des mots de
+  passe longs et uniques, surtout aux comptes `OWNER` et `ADMIN`.
+
 ## Lancement sans Docker
 
 PostgreSQL et Redis doivent déjà fonctionner localement. Adapter leurs URL
@@ -423,6 +770,10 @@ GET /api/v1/auth/me
 POST /api/v1/auth/logout
 GET /api/v1/dashboard
 GET|POST /api/v1/sites
+POST /api/v1/sites/import/file/preview
+POST /api/v1/sites/import/file
+POST /api/v1/sites/import/api/preview
+POST /api/v1/sites/import/api
 GET|PATCH|DELETE /api/v1/sites/:siteId
 GET|POST /api/v1/sites/:siteId/urls
 PATCH|DELETE /api/v1/sites/:siteId/urls/:siteUrlId
@@ -445,8 +796,8 @@ GET /api/v1/runs/:runId
 ```
 
 `/health` vérifie la connexion à PostgreSQL et Redis. Les autres routes
-requièrent une session. Swagger UI est exposé sur `/api/v1/docs` et le document
-OpenAPI JSON sur `/api/v1/docs-json`.
+requièrent une session. Swagger UI est exposé sur `/docs` et le document
+OpenAPI JSON sur `/docs-json`.
 
 Les listes acceptent `page` (1 par défaut), `pageSize` (25 par défaut, maximum
 100) et renvoient `data` et `pagination`. Les sites, règles, membres, contrôles,
@@ -476,6 +827,62 @@ renvoie la même exécution. La migration `0003_manual_run_idempotency` ajoute
 cette contrainte. Un lancement renvoie une exécution `QUEUED` et ajoute les
 jobs à BullMQ ; son avancement dépend du worker et n’est pas à présenter comme
 terminé tant que le worker ne l’a pas confirmé.
+
+### Ajouter des sites
+
+Trois sources sont possibles depuis la page « Sites » (rôles `OWNER`, `ADMIN` et
+`OPERATOR`) :
+
+1. **Création manuelle** : bouton « Ajouter un site » (`POST /sites`).
+2. **Fichier CSV, XLS ou XLSX** : 5 Mo et 5 000 lignes maximum. Le type est
+   détecté d’après le contenu, pas l’extension. Pour un CSV, le séparateur
+   (virgule, point-virgule, tabulation, barre verticale) et l’encodage sont aussi
+   détectés. L’utilisateur choisit la feuille, la colonne des adresses et, s’il le
+   souhaite, celles du nom et du client.
+3. **API externe** : requête `GET` qui répond en JSON, avec un jeton ou une clé si
+   besoin. L’utilisateur choisit le chemin de la liste (`data.sites`, ou `$` si
+   la réponse est la liste) puis la propriété de l’adresse (`url`, `web.url`, ou
+   `$` si chaque élément est une adresse).
+
+Les routes `preview` décrivent la source. Les routes d’import acceptent
+`dryRun=true` pour vérifier sans rien créer. Chaque adresse doit être une URL
+`http://` ou `https://` valide ; les adresses invalides, en double ou déjà
+suivies par l’organisation sont ignorées et signalées avec leur ligne. Chaque
+ligne acceptée crée un site ; sans nom, le nom de domaine est utilisé.
+
+L’import depuis une API est ponctuel : le jeton n’est pas enregistré et la source
+n’est pas relue ensuite. Les adresses privées ou locales sont refusées, ainsi que
+les redirections. `IMPORT_ALLOW_PRIVATE_HOSTS=true` les autorise en développement
+seulement. La synchronisation automatique de `SITES_ENDPOINT_URL` reste
+indépendante et ne désactive pas les sites créés ou importés ici.
+
+### Limitation de débit
+
+Au-delà de ces limites, l’API répond `429` avec un message en français et
+l’en-tête `Retry-After` (en secondes). Les compteurs sont dans Redis et sont
+donc partagés entre plusieurs instances de l’API.
+
+| Routes | Limite par défaut | Comptée par | Variable |
+|---|---:|---|---|
+| `auth/login`, échecs consécutifs | 5 / 15 min | IP + courriel | `RATE_LIMIT_LOGIN_FAILURES` |
+| `auth/login`, tous les essais | 30 / 15 min | IP | `RATE_LIMIT_LOGIN_PER_IP` |
+| `auth/forgot-password` et `auth/reset-password`, chacune | 5 / 15 min | IP | `RATE_LIMIT_PASSWORD_RESET_PER_IP` |
+| `runs/site` et `runs/batch`, ensemble | 10 / min | organisation | `RATE_LIMIT_RUNS_PER_MINUTE` |
+| `sites/import/*`, ensemble | 20 / min | organisation | `RATE_LIMIT_IMPORTS_PER_MINUTE` |
+| Toutes les routes avec session | 300 / min | utilisateur | `RATE_LIMIT_USER_PER_MINUTE` |
+
+`RATE_LIMIT_AUTH_WINDOW_MINUTES` règle la fenêtre de 15 minutes. `/health`,
+`auth/logout`, Swagger et les requêtes refusées faute de session ou de rôle ne
+sont pas limités. Si Redis est
+indisponible, la connexion et la réinitialisation répondent `503` ; les routes
+avec session restent accessibles sans limitation.
+
+`X-Forwarded-For` n’est pris en compte que si la requête vient d’une adresse de
+`TRUSTED_PROXIES` (IP ou plages CIDR séparées par des virgules). Sans proxy,
+laissez cette variable vide ; derrière un proxy, indiquez son adresse exacte,
+sinon tous les clients partagent la même limite. Docker Compose la fixe pour le
+frontend, sur le réseau `edge`. Pour la production, voir
+[Mise en production](#mise-en-production).
 
 ## Résultats et limites actuelles
 

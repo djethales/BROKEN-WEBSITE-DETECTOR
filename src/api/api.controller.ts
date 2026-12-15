@@ -11,10 +11,17 @@ import {
   Query,
   StreamableFile,
 } from '@nestjs/common';
-import { ApiCookieAuth, ApiOperation, ApiProduces, ApiTags } from '@nestjs/swagger';
+import {
+  ApiCookieAuth,
+  ApiOperation,
+  ApiProduces,
+  ApiTags,
+  ApiTooManyRequestsResponse,
+} from '@nestjs/swagger';
 import { MembershipRole } from '@prisma/client';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { Roles } from '../auth/roles.decorator';
+import { RateLimit } from '../rate-limit/rate-limit.decorator';
 import type { AuthenticatedUser } from '../auth/auth.types';
 import {
   AddMemberDto,
@@ -43,6 +50,7 @@ const WRITE_ROLES = [...ADMIN_ROLES, MembershipRole.OPERATOR];
 
 @ApiTags('API métier')
 @ApiCookieAuth('session')
+@ApiTooManyRequestsResponse({ description: 'Trop de requêtes ; voir l’en-tête Retry-After.' })
 @Controller()
 export class ApiController {
   constructor(private readonly api: ApiService) {}
@@ -289,6 +297,7 @@ export class ApiController {
   }
 
   @Post('runs/site')
+  @RateLimit('manual-runs')
   @Roles(...WRITE_ROLES)
   createSiteRun(
     @CurrentUser() user: AuthenticatedUser,
@@ -299,6 +308,7 @@ export class ApiController {
   }
 
   @Post('runs/batch')
+  @RateLimit('manual-runs')
   @Roles(...WRITE_ROLES)
   createBatchRun(
     @CurrentUser() user: AuthenticatedUser,

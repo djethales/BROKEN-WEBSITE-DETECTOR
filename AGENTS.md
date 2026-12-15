@@ -42,3 +42,61 @@ the only client-facing data boundary; PostgreSQL is accessed through Prisma.
   concis, limiter les lectures et appels d’outils au nécessaire, et ne pas
   répéter le contexte ou les résultats. Ne jamais sacrifier l’exactitude ni les
   validations nécessaires.
+
+## Reprise frontend — 2026-12-15
+
+### État livré
+- L’étape 6, points 2 à 4 de `PROMPT-INTERFACE-ADMIN-SAAS.md`, est implémentée :
+  navigation après authentification, tableau de bord API et liste des sites.
+- `frontend/src/AdminShell.tsx` fournit la navigation, la recherche globale,
+  l’affichage de l’organisation et la déconnexion.
+- `frontend/src/pages/DashboardPage.tsx` consomme les indicateurs, contrôles,
+  incidents ouverts et exécutions manuelles de l’API. Les métriques et le graphe
+  utilisent les réponses réelles; aucun chiffre de démonstration n’est codé.
+- `frontend/src/pages/SitesPage.tsx` consomme la liste paginée de l’API et
+  implémente recherche, filtres, création, modification et désactivation
+  (désactivation conservant l’historique). Les actions d’écriture sont masquées
+  au rôle `VIEWER`; les rôles `OWNER`, `ADMIN` et `OPERATOR` peuvent agir.
+- `frontend/src/api.ts`, `frontend/src/presentation.ts`,
+  `frontend/src/StatusPill.tsx`, `frontend/src/App.tsx` et
+  `frontend/src/styles.css` portent les contrats HTTP, formats, routes, titres
+  de pages et styles responsive. Le frontend reste un client HTTP; aucun accès
+  navigateur à PostgreSQL ou Redis.
+- Le style s’inspire de l’image de référence : fond dégradé, barre latérale,
+  cartes d’indicateurs, activité et panneaux d’incidents/tâches.
+
+### Validation effectuée
+- `npm --prefix frontend run build` passe (TypeScript et Vite).
+- `docker compose build --pull=false frontend` passe; le conteneur frontend a
+  été redémarré. L’application est servie sur `http://localhost:5173`.
+- Au dernier contrôle, les cinq services Compose étaient démarrés; `/health`
+  répondait `ok`, le frontend `200` et le précontrôle CORS depuis
+  `http://localhost:5173` `204`.
+- Le rendu a été inspecté à 1024 px et 390 px. Les vérifications visuelles des
+  écrans protégés utilisaient des réponses API temporaires dans le navigateur
+  uniquement; aucune donnée n’a été écrite en base. Le parcours authentifié
+  complet avec un compte réel reste à vérifier.
+- Vite signale un bundle principal d’environ 550 Ko avant gzip (environ 172 Ko
+  compressé); la compilation réussit malgré cet avertissement.
+
+### Suite à reprendre
+1. Continuer l’étape 6 du prompt avec le point 5 (fiche détaillée de site), puis
+   les points 6 à 9 (incidents, règles, membres/organisation et contrôles
+   groupés), en consommant uniquement les routes API existantes et en testant
+   les autorisations par rôle.
+2. Terminer l’étape 7 : tests et vérification de bout en bout avec une session
+   de test autorisée, sans présenter les données de démonstration utilisées
+   pour l’aperçu visuel comme des données réelles.
+3. Terminer l’étape 8 : documentation et limites restantes, selon le prompt.
+4. Avant toute modification, vérifier `git status --short` et préserver les
+   changements présents. Ne pas supposer que l’API ou les étapes antérieures du
+   prompt ont été entièrement vérifiées dans cette reprise.
+5. À la rédaction de cette note, les changements frontend étaient déjà indexés
+   (staged), tandis que la présente mise à jour de `AGENTS.md` ne l’était pas.
+   Vérifier à nouveau l’index avant toute opération Git; ne pas désindexer ni
+   réinitialiser ces changements.
+
+### Note de sécurité
+- `todo.txt` semble contenir un secret en clair. Ne pas le recopier, l’utiliser
+  ni l’ajouter à un rapport ou à un commit. Faire confirmer sa rotation et son
+  retrait sécurisé par le propriétaire du projet.

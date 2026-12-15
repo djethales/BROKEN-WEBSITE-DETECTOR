@@ -5,6 +5,8 @@ import { AuthGuard } from './auth.guard';
 import { AuthService } from './auth.service';
 import { RolesGuard } from './roles.guard';
 import { MailModule } from '../mail/mail.module';
+import { RateLimitGuard } from '../rate-limit/rate-limit.guard';
+import { RateLimitService } from '../rate-limit/rate-limit.service';
 
 @Global()
 @Module({
@@ -14,8 +16,12 @@ import { MailModule } from '../mail/mail.module';
     AuthService,
     AuthGuard,
     RolesGuard,
+    RateLimitService,
+    RateLimitGuard,
+    // L'ordre compte : session, puis rôle, puis limitation de débit.
     { provide: APP_GUARD, useExisting: AuthGuard },
     { provide: APP_GUARD, useExisting: RolesGuard },
+    { provide: APP_GUARD, useExisting: RateLimitGuard },
   ],
   exports: [AuthService],
 })

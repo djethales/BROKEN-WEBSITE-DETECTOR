@@ -196,6 +196,15 @@ export const envSchema = z.object({
   MAIL_FROM: z.string().optional().default('monitor@localhost'),
   ADMIN_ALERT_EMAIL: z.string().email(),
   AUTH_SESSION_TTL_HOURS: intEnv(12, 1).pipe(z.number().max(720)),
+  TRUSTED_PROXIES: csv(''),
+  RATE_LIMIT_AUTH_WINDOW_MINUTES: intEnv(15, 1),
+  RATE_LIMIT_LOGIN_FAILURES: intEnv(5, 1),
+  RATE_LIMIT_LOGIN_PER_IP: intEnv(30, 1),
+  RATE_LIMIT_PASSWORD_RESET_PER_IP: intEnv(5, 1),
+  RATE_LIMIT_RUNS_PER_MINUTE: intEnv(10, 1),
+  RATE_LIMIT_IMPORTS_PER_MINUTE: intEnv(20, 1),
+  IMPORT_ALLOW_PRIVATE_HOSTS: boolEnv(false),
+  RATE_LIMIT_USER_PER_MINUTE: intEnv(300, 1),
   BATCH_INTERVAL_CRON: z.string().optional().default('* * * * *'),
   SYNC_INTERVAL_CRON: z.string().optional().default('0 * * * *'),
   CYCLE_STALE_MINUTES: intEnv(15, 1),
@@ -208,6 +217,13 @@ export const envSchema = z.object({
       code: z.ZodIssueCode.custom,
       path: ['MAIL_PROVIDER'],
       message: 'Un fournisseur de courriel doit être configuré en production.',
+    });
+  }
+  if (env.NODE_ENV === 'production' && env.IMPORT_ALLOW_PRIVATE_HOSTS) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['IMPORT_ALLOW_PRIVATE_HOSTS'],
+      message: 'L’import depuis un réseau privé est interdit en production.',
     });
   }
   if (env.MAIL_PROVIDER !== 'console' && !env.MAIL_API_KEY.trim()) {
