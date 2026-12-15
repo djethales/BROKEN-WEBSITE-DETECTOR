@@ -63,21 +63,54 @@ enum ManualRunStatus {
 }
 
 model Organization {
-  id                   String       @id @default(cuid())
-  name                 String
-  slug                 String       @unique
-  isActive             Boolean      @default(true)
-  maxUrlsPerSite       Int          @default(10)
-  maxSitesPerCycle     Int          @default(10)
-  checkIntervalMinutes Int          @default(60)
-  recheckDelayMinutes  Int          @default(2)
-  failureThreshold     Int          @default(2)
-  createdAt            DateTime     @default(now())
-  updatedAt            DateTime     @updatedAt
-  memberships          Membership[]
-  sites                Site[]
-  rules                ErrorRule[]
-  manualRuns           ManualRun[]
+  id                          String              @id @default(cuid())
+  name                        String
+  slug                        String              @unique
+  isActive                    Boolean             @default(true)
+  maxUrlsPerSite              Int                 @default(10)
+  maxSitesPerCycle            Int                 @default(10)
+  checkIntervalMinutes        Int                 @default(60)
+  recheckDelayMinutes         Int                 @default(2)
+  failureThreshold            Int                 @default(2)
+  emailNotificationsEnabled   Boolean             @default(true)
+  webhookNotificationsEnabled Boolean             @default(false)
+  createdAt                   DateTime            @default(now())
+  updatedAt                   DateTime            @updatedAt
+  memberships                 Membership[]
+  sites                       Site[]
+  rules                       ErrorRule[]
+  manualRuns                  ManualRun[]
+  webhookTokens               WebhookToken[]
+  notificationCycles          NotificationCycle[]
+}
+
+/// Jeton d'un programme externe. Seule son empreinte est enregistrée.
+model WebhookToken {
+  id             String       @id @default(cuid())
+  organizationId String
+  name           String
+  tokenHash      String       @unique
+  preview        String
+  createdAt      DateTime     @default(now())
+  lastUsedAt     DateTime?
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+}
+
+/// Passage de planification d'une organisation, lu par le webhook une fois terminé.
+model NotificationCycle {
+  id             String       @id @default(cuid())
+  organizationId String
+  pageIds        String[]
+  pendingPageIds String[]
+  sites          Json?
+  startedAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  finishedAt     DateTime?
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, finishedAt])
 }
 
 model User {

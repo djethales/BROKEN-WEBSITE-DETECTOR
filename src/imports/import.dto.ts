@@ -72,6 +72,29 @@ export class FileImportDto extends FilePreviewDto {
   dryRun?: boolean;
 }
 
+export class RuleImportDto {
+  @ApiPropertyOptional({ description: 'Feuille Excel ; par défaut la première non vide.' })
+  @EmptyAsUndefined()
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  sheet?: string;
+
+  @ApiPropertyOptional({
+    description: 'true met à jour les règles de même identifiant ; sinon elles sont ignorées.',
+  })
+  @FormBoolean()
+  @IsOptional()
+  @IsBoolean()
+  updateExisting?: boolean;
+
+  @ApiPropertyOptional({ description: 'true vérifie le fichier sans rien enregistrer.' })
+  @FormBoolean()
+  @IsOptional()
+  @IsBoolean()
+  dryRun?: boolean;
+}
+
 export class ApiPreviewDto {
   @ApiProperty({ example: 'https://api.exemple.fr/sites' })
   @IsUrl(

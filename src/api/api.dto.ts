@@ -372,6 +372,16 @@ export class UpdateOrganizationDto {
   @Min(1)
   @Max(10)
   failureThreshold?: number;
+
+  @ApiPropertyOptional({ description: 'Envoyer un courriel à l’ouverture et à la fin d’un incident.' })
+  @ValidateIf((_, value) => value !== undefined)
+  @IsBoolean()
+  emailNotificationsEnabled?: boolean;
+
+  @ApiPropertyOptional({ description: 'Permettre la lecture par POST /webhooks/notifications.' })
+  @ValidateIf((_, value) => value !== undefined)
+  @IsBoolean()
+  webhookNotificationsEnabled?: boolean;
 }
 
 export class CreateOrganizationDto {
@@ -382,18 +392,20 @@ export class CreateOrganizationDto {
   @IsString()
   @Length(3, 63)
   @Transform(({ value }) => (typeof value === 'string' ? value.trim().toLowerCase() : value))
-  @Matches(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+  @Matches(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, {
+    message: 'Le nom court accepte des lettres minuscules, des chiffres et des tirets.',
+  })
   slug!: string;
 }
 
 export class AddMemberDto {
-  @IsEmail()
+  @IsEmail({}, { message: 'L’adresse courriel n’est pas valide.' })
   @MaxLength(320)
   email!: string;
 
   @IsOptional()
   @IsString()
-  @MinLength(12)
+  @MinLength(12, { message: 'Le mot de passe doit contenir au moins 12 caractères.' })
   @MaxLength(128)
   password?: string;
 

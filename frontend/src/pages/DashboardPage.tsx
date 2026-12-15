@@ -4,7 +4,6 @@ import {
   Box,
   Button,
   CircularProgress,
-  LinearProgress,
   Stack,
   Typography,
 } from '@mui/material';
@@ -26,6 +25,7 @@ import {
   type ManualRun,
   type SessionUser,
 } from '../api';
+import { RunCard } from '../runs';
 import { StatusPill } from '../StatusPill';
 import {
   formatDateTime,
@@ -117,45 +117,6 @@ function DurationChart({ checks }: { checks: DashboardData['recentChecks'] }) {
         </Typography>
         <Typography variant="caption">{formatShortDate(points[points.length - 1].startedAt)}</Typography>
       </Box>
-    </Box>
-  );
-}
-
-function RunCard({ run }: { run: ManualRun }) {
-  const finishedPages = run.completedPages + run.failedPages;
-  const progress = run.totalPages > 0
-    ? Math.min(100, Math.round((finishedPages / run.totalPages) * 100))
-    : null;
-
-  return (
-    <Box className="run-row">
-      <Box className="run-row-top">
-        <Box>
-          <Typography className="run-title">
-            {run.kind === 'BATCH' ? 'Contrôle groupé' : 'Contrôle de site'}
-          </Typography>
-          <Typography variant="caption" color="text.secondary">
-            {formatDateTime(run.createdAt)}
-          </Typography>
-        </Box>
-        <StatusPill status={run.status} />
-      </Box>
-      <Typography className="run-progress-copy">
-        {progress !== null
-          ? `${finishedPages} / ${run.totalPages} pages contrôlées`
-          : `${run.completedSites + run.failedSites} / ${run.totalSites} sites traités`}
-      </Typography>
-      {progress !== null && (
-        <LinearProgress
-          className="run-progress"
-          variant="determinate"
-          value={progress}
-          aria-label={`Progression du contrôle : ${progress} %`}
-        />
-      )}
-      {run.status === 'FAILED' && run.error && (
-        <Typography className="run-error">{run.error}</Typography>
-      )}
     </Box>
   );
 }
@@ -367,7 +328,14 @@ export function DashboardPage() {
                       <LanguageRoundedIcon fontSize="small" />
                     </Box>
                     <Box className="activity-copy">
-                      <Typography variant="body2" fontWeight={700} noWrap>
+                      <Typography
+                        component={Link}
+                        to={`/sites/${check.site.id}`}
+                        className="site-link"
+                        variant="body2"
+                        fontWeight={700}
+                        noWrap
+                      >
                         {check.site.name}
                       </Typography>
                       <Typography variant="caption" color="text.secondary">
@@ -393,7 +361,9 @@ export function DashboardPage() {
                   Incidents actuellement ouverts
                 </Typography>
               </Box>
-              <Box className="panel-count">{incidents.length}</Box>
+              <Button component={Link} to="/incidents" className="text-action">
+                Tout voir
+              </Button>
             </Box>
             {incidents.length === 0 ? (
               <Box className="empty-state compact">
@@ -407,7 +377,7 @@ export function DashboardPage() {
                     className="incident-row"
                     key={incident.id}
                     component={Link}
-                    to={`/sites?q=${encodeURIComponent(incident.site.name)}`}
+                    to={`/incidents/${incident.id}`}
                   >
                     <Box className="incident-mark">
                       <ErrorOutlineRoundedIcon fontSize="small" />
@@ -440,9 +410,9 @@ export function DashboardPage() {
                   Exécutions manuelles récentes
                 </Typography>
               </Box>
-              <Box className="panel-icon">
-                <AccessTimeRoundedIcon fontSize="small" />
-              </Box>
+              <Button component={Link} to="/runs" className="text-action">
+                Tout voir
+              </Button>
             </Box>
             {runs.length === 0 ? (
               <Box className="empty-state compact">

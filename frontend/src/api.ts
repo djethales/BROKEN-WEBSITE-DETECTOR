@@ -38,6 +38,24 @@ export interface Site {
   updatedAt: string;
 }
 
+export interface SitePage {
+  id: string;
+  url: string;
+  label: string | null;
+  isPrimary: boolean;
+  origin: 'SYNC' | 'MANUAL';
+  monitoringEnabled: boolean;
+  currentState: SiteState;
+  stateReason: string | null;
+  lastCheckedAt: string | null;
+}
+
+export interface SiteDetail extends Site {
+  stateSince: string;
+  alertEmails: string[];
+  urls: SitePage[];
+}
+
 export interface Pagination {
   page: number;
   pageSize: number;
@@ -63,6 +81,42 @@ export interface RecentCheck {
   };
 }
 
+export type PageRef = Pick<SitePage, 'id' | 'url' | 'label'>;
+
+export interface CheckSummary {
+  id: string;
+  startedAt: string;
+  durationMs: number;
+  viewport: string;
+  verdict: CheckVerdict | null;
+  incidentType: IncidentType | null;
+  reason: string | null;
+  site: { id: string; name: string };
+  siteUrl: PageRef | null;
+}
+
+export interface CheckNavigation {
+  viewport?: string;
+  documentStatus?: number | null;
+  finalUrl?: string | null;
+  error?: string | null;
+}
+
+export interface CheckEntry {
+  source: string;
+  level: string;
+  text: string;
+  url?: string;
+  status?: string;
+  count: number;
+}
+
+export interface CheckDetail extends CheckSummary {
+  navigation: CheckNavigation[] | CheckNavigation;
+  entries: Array<{ viewport?: string; entries?: CheckEntry[] }>;
+  matchedRules: Array<{ id: string; count: number }>;
+}
+
 export interface DashboardData {
   indicators: {
     trackedSites: number;
@@ -74,13 +128,99 @@ export interface DashboardData {
   recentChecks: RecentCheck[];
 }
 
+export type IncidentType =
+  | 'HTTP_ERROR'
+  | 'UNREACHABLE'
+  | 'CSS_FAILED'
+  | 'JS_FAILED'
+  | 'JS_ERROR'
+  | 'BLANK_PAGE'
+  | 'OTHER';
+
+export interface IncidentPage {
+  id: string;
+  type: IncidentType;
+  openedAt: string;
+  resolvedAt: string | null;
+  siteUrl: PageRef;
+}
+
 export interface Incident {
   id: string;
-  type: string;
+  type: IncidentType;
   openedAt: string;
   resolvedAt: string | null;
   site: { id: string; name: string };
-  lastCheck: { reason: string | null; verdict: CheckVerdict | null } | null;
+  pages: IncidentPage[];
+  firstCheck: IncidentCheck;
+  lastCheck: IncidentCheck | null;
+}
+
+export interface IncidentCheck {
+  id: string;
+  startedAt: string;
+  reason: string | null;
+  verdict: CheckVerdict | null;
+}
+
+export type RuleSource = 'console' | 'pageerror' | 'network' | 'dom' | '*';
+export type RuleVerdict = 'IGNORE' | 'DOUBTFUL' | 'BROKEN';
+export type DomCheck = 'visibleTextTooShort' | 'stylesheetsDeclaredButEmpty';
+
+export interface RuleConditions {
+  description: string;
+  source: RuleSource;
+  resourceType?: string | null;
+  urlMatch?: string | null;
+  textMatch?: string | null;
+  statusMatch?: string | null;
+  firstPartyOnly?: boolean | null;
+  minCount?: number | null;
+  domCheck?: DomCheck | null;
+  verdict: RuleVerdict;
+  incidentType?: IncidentType | null;
+}
+
+export interface Rule extends RuleConditions {
+  id: string;
+  ruleId: string;
+  isActive: boolean;
+}
+
+/** Règle par défaut : `id` est son identifiant, le même que `ruleId` d'une règle créée. */
+export interface DefaultRule extends RuleConditions {
+  id: string;
+}
+
+export interface Organization {
+  id: string;
+  name: string;
+  slug: string;
+  maxUrlsPerSite: number;
+  maxSitesPerCycle: number;
+  checkIntervalMinutes: number;
+  recheckDelayMinutes: number;
+  failureThreshold: number;
+  emailNotificationsEnabled: boolean;
+  webhookNotificationsEnabled: boolean;
+}
+
+export interface WebhookToken {
+  id: string;
+  name: string;
+  /** Quatre derniers caractères du jeton. */
+  preview: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+export type OrganizationSettings = Omit<Organization, 'id' | 'slug'>;
+
+export interface Member {
+  id: string;
+  role: MembershipRole;
+  createdAt: string;
+  user: { id: string; email: string; isActive: boolean };
 }
 
 export type ManualRunStatus = 'QUEUED' | 'RUNNING' | 'COMPLETED' | 'FAILED';
@@ -168,6 +308,22 @@ export interface ImportReport {
   }>;
 }
 
+export interface RuleImportReport {
+  dryRun: boolean;
+  sheets: string[];
+  sheet: string | null;
+  total: number;
+  created: number;
+  updated: number;
+  acceptedRows: Array<{
+    line: number;
+    ruleId: string;
+    description: string;
+    action: 'CREATE' | 'UPDATE';
+  }>;
+  rejectedRows: ImportReport['rejectedRows'];
+}
+
 export class ApiError extends Error {
   readonly status: number;
   readonly organizations: OrganizationOption[];
@@ -200,7 +356,13 @@ function organizationOptions(value: unknown): OrganizationOption[] {
 
 type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'DELETE';
 
-async function request<T>(path: string, method: HttpMethod, body?: object): Promise<T> {
+/** Envoie la requête ; une réponse en erreur devient une ApiError lisible. */
+async function send(
+  path: string,
+  method: HttpMethod,
+  body?: object,
+  headers: Record<string, string> = {},
+): Promise<Response> {
   // Pour un envoi de fichier, le navigateur fixe lui-même le Content-Type.
   const isForm = body instanceof FormData;
   const response = await fetch(`/api/v1${path}`, {
@@ -208,24 +370,14 @@ async function request<T>(path: string, method: HttpMethod, body?: object): Prom
     credentials: 'include',
     headers: {
       Accept: 'application/json',
+      ...headers,
       ...(body && !isForm ? { 'Content-Type': 'application/json' } : {}),
     },
     ...(body ? { body: isForm ? body : JSON.stringify(body) } : {}),
   });
 
-  const text = await response.text();
-  let payload: unknown;
-  if (text) {
-    try {
-      payload = JSON.parse(text);
-    } catch {
-      if (response.ok) {
-        throw new Error('La réponse de l’API est illisible.');
-      }
-    }
-  }
-
   if (!response.ok) {
+    const payload: unknown = await response.json().catch(() => undefined);
     const rawMessage = isRecord(payload) ? payload.message : undefined;
     const message =
       response.status === 413
@@ -240,8 +392,24 @@ async function request<T>(path: string, method: HttpMethod, body?: object): Prom
       : [];
     throw new ApiError(message, response.status, organizations);
   }
+  return response;
+}
 
-  return payload as T;
+async function request<T>(
+  path: string,
+  method: HttpMethod,
+  body?: object,
+  headers: Record<string, string> = {},
+): Promise<T> {
+  const text = await (await send(path, method, body, headers)).text();
+  if (!text) {
+    return undefined as T;
+  }
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new Error('La réponse de l’API est illisible.');
+  }
 }
 
 function withQuery(
@@ -285,8 +453,26 @@ export const sitesApi = {
     state?: SiteState;
     monitoringEnabled?: string;
   }) => request<PageResult<Site>>(withQuery('/sites', query), 'GET'),
+  get: (siteId: string) =>
+    request<SiteDetail>(`/sites/${encodeURIComponent(siteId)}`, 'GET'),
+  checks: (
+    siteId: string,
+    query: { page: number; pageSize: number; verdict?: CheckVerdict | '' },
+  ) =>
+    request<PageResult<CheckSummary>>(
+      withQuery(`/sites/${encodeURIComponent(siteId)}/checks`, query),
+      'GET',
+    ),
+  addPage: (siteId: string, input: { url: string; label?: string }) =>
+    request<SitePage>(`/sites/${encodeURIComponent(siteId)}/urls`, 'POST', input),
+  setPageMonitoring: (siteId: string, pageId: string, monitoringEnabled: boolean) =>
+    request<SitePage>(
+      `/sites/${encodeURIComponent(siteId)}/urls/${encodeURIComponent(pageId)}`,
+      'PATCH',
+      { monitoringEnabled },
+    ),
   create: (input: SiteInput) => request<Site>('/sites', 'POST', input),
-  update: (siteId: string, input: SiteInput) =>
+  update: (siteId: string, input: Partial<SiteInput>) =>
     request<Site>(`/sites/${encodeURIComponent(siteId)}`, 'PATCH', input),
   deactivate: (siteId: string) =>
     request<Site>(`/sites/${encodeURIComponent(siteId)}`, 'DELETE'),
@@ -317,7 +503,81 @@ export const importsApi = {
     request<ImportReport>('/sites/import/api', 'POST', mapping),
 };
 
+export const checksApi = {
+  get: (checkId: string) =>
+    request<CheckDetail>(`/checks/${encodeURIComponent(checkId)}`, 'GET'),
+};
+
+export const rulesApi = {
+  list: (query: { page: number; pageSize: number }) =>
+    request<PageResult<Rule>>(withQuery('/rules', query), 'GET'),
+  /** Toutes les règles de l'organisation, par pages de 100. */
+  listAll: async (): Promise<Rule[]> => {
+    const rules: Rule[] = [];
+    for (let page = 1; ; page += 1) {
+      const result = await rulesApi.list({ page, pageSize: 100 });
+      rules.push(...result.data);
+      if (page >= result.pagination.totalPages) {
+        return rules;
+      }
+    }
+  },
+  importFile: (
+    file: File,
+    options: { sheet?: string; updateExisting: boolean; dryRun: boolean },
+  ) => request<RuleImportReport>('/rules/import', 'POST', tableForm(file, options)),
+  defaults: () => request<{ data: DefaultRule[] }>('/default-rules', 'GET'),
+  create: (input: RuleConditions & { ruleId: string; isActive: boolean }) =>
+    request<Rule>('/rules', 'POST', input),
+  update: (id: string, input: Partial<RuleConditions> & { isActive?: boolean }) =>
+    request<Rule>(`/rules/${encodeURIComponent(id)}`, 'PATCH', input),
+  remove: (id: string) =>
+    request<{ deleted: true }>(`/rules/${encodeURIComponent(id)}`, 'DELETE'),
+};
+
+export const organizationApi = {
+  /** Le fichier est préparé par l'API depuis la base, au moment de la demande. */
+  exportChecks: async (): Promise<Blob> =>
+    (await send('/organization/notifications.csv', 'GET', undefined, { Accept: 'text/csv' })).blob(),
+  get: () => request<Organization>('/organization', 'GET'),
+  update: (input: Partial<OrganizationSettings>) => request<Organization>('/organization', 'PATCH', input),
+  create: (input: { name: string; slug: string }) =>
+    request<Organization>('/organizations', 'POST', input),
+};
+
+export const webhookTokensApi = {
+  list: () => request<{ data: WebhookToken[] }>('/organization/webhook-tokens', 'GET'),
+  create: (name: string) =>
+    request<WebhookToken & { token: string }>('/organization/webhook-tokens', 'POST', { name }),
+  remove: (id: string) =>
+    request<{ deleted: true }>(
+      `/organization/webhook-tokens/${encodeURIComponent(id)}`,
+      'DELETE',
+    ),
+};
+
+export const membersApi = {
+  list: (query: { page: number; pageSize: number }) =>
+    request<PageResult<Member>>(withQuery('/members', query), 'GET'),
+  add: (input: { email: string; password?: string; role: MembershipRole }) =>
+    request<Member>('/members', 'POST', input),
+  updateRole: (id: string, role: MembershipRole) =>
+    request<Member>(`/members/${encodeURIComponent(id)}`, 'PATCH', { role }),
+  remove: (id: string) =>
+    request<{ deleted: true }>(`/members/${encodeURIComponent(id)}`, 'DELETE'),
+};
+
 export const incidentsApi = {
+  list: (query: {
+    page: number;
+    pageSize: number;
+    status?: string;
+    type?: string;
+    siteId?: string;
+  }) => request<PageResult<Incident>>(withQuery('/incidents', query), 'GET'),
+  get: (id: string) => request<Incident>(`/incidents/${encodeURIComponent(id)}`, 'GET'),
+  resolve: (id: string) =>
+    request<Incident>(`/incidents/${encodeURIComponent(id)}/resolve`, 'POST'),
   listOpen: (pageSize: number) =>
     request<PageResult<Incident>>(
       withQuery('/incidents', { status: 'open', page: 1, pageSize }),
@@ -326,6 +586,16 @@ export const incidentsApi = {
 };
 
 export const runsApi = {
+  get: (id: string) => request<ManualRun>(`/runs/${encodeURIComponent(id)}`, 'GET'),
+  search: (query: { page: number; pageSize: number; status?: string }) =>
+    request<PageResult<ManualRun>>(withQuery('/runs', query), 'GET'),
+  launch: (siteIds: string[], idempotencyKey: string) =>
+    request<{ run: ManualRun; alreadyInProgress: boolean }>(
+      siteIds.length === 1 ? '/runs/site' : '/runs/batch',
+      'POST',
+      siteIds.length === 1 ? { siteId: siteIds[0] } : { siteIds },
+      { 'Idempotency-Key': idempotencyKey },
+    ),
   list: (pageSize: number) =>
     request<PageResult<ManualRun>>(
       withQuery('/runs', { page: 1, pageSize }),

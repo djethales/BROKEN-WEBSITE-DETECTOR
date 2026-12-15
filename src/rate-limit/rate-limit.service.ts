@@ -22,6 +22,7 @@ type RateLimitEnv = Pick<
   | 'RATE_LIMIT_PASSWORD_RESET_PER_IP'
   | 'RATE_LIMIT_RUNS_PER_MINUTE'
   | 'RATE_LIMIT_IMPORTS_PER_MINUTE'
+  | 'RATE_LIMIT_WEBHOOK_PER_MINUTE'
   | 'RATE_LIMIT_USER_PER_MINUTE'
 >;
 
@@ -124,6 +125,12 @@ export class RateLimitService {
       case 'site-imports':
         return {
           limit: this.env.RATE_LIMIT_IMPORTS_PER_MINUTE,
+          windowMs: MINUTE_MS,
+          failClosed: false,
+        };
+      case 'webhook':
+        return {
+          limit: this.env.RATE_LIMIT_WEBHOOK_PER_MINUTE,
           windowMs: MINUTE_MS,
           failClosed: false,
         };

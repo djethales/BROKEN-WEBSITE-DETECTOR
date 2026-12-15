@@ -12,15 +12,16 @@ Le projet sépare :
 - **worker** : processus destiné aux traitements Playwright et BullMQ ;
 - **PostgreSQL** : sites, contrôles, incidents et profils de bruit ;
 - **Redis** : connexion BullMQ et événements temps réel ;
-- **règles** : fichier versionné [rules/error-rules.json](./rules/error-rules.json).
+- **règles** : règles par défaut du fichier versionné
+  [rules/error-rules.json](./rules/error-rules.json), complétées par celles de
+  chaque organisation.
 
-Le frontend d’authentification (connexion et réinitialisation du mot de passe)
-est implémenté dans `frontend/`. Les autres écrans d’administration restent à
-réaliser. La stack est React + TypeScript + Vite avec MUI; le navigateur
+Le frontend d’administration est implémenté dans `frontend/` : connexion,
+tableau de bord, sites, incidents, exécutions, règles et organisation. La stack est React + TypeScript + Vite avec MUI; le navigateur
 consomme uniquement l’API. Les décisions frontend sont détaillées dans
 [TECHNOLOGIES.md](./TECHNOLOGIES.md).
 
-## Démarrer le frontend d’authentification
+## Démarrer le frontend
 
 Après avoir démarré PostgreSQL, Redis et l’API configurée, appliquez les
 migrations puis lancez le frontend dans un autre terminal :
@@ -246,13 +247,9 @@ frontend sur `http://localhost:5173` et vérifier l'API avec :
 http://localhost:3000/health
 ```
 
-Le worker conserve l’historique des cycles terminés dans un fichier distinct
-par organisation, sous la forme
-`exports/notifications-<organizationId>.csv`. Le CSV contient une ligne par URL,
-avec le statut de la page et du site, le résultat et la date du contrôle. Un
-cycle est exporté lorsque chaque URL active du site a reçu un nouveau contrôle
-depuis le cycle précédent. Les fichiers sont conservés sur l’hôte grâce au
-volume Docker; l’ancien fichier global partagé est retiré au démarrage du worker.
+Les notifications passent par courriel ou par webhook (voir
+[Notifications](#notifications)) ; le worker n’écrit plus de fichier dans
+`exports/`.
 
 Un OWNER ou ADMIN peut télécharger l’historique de son organisation avec
 `GET /api/v1/organization/notifications.csv`. L’organisation est déterminée par
@@ -741,9 +738,9 @@ un cookie `HttpOnly`. Configurez `CORS_ORIGINS` avec les origines exactes du
 frontend ; la valeur `*` désactive le CORS et ne convient pas à une interface
 hébergée sur une autre origine.
 
-Le frontend retenu est React + TypeScript + Vite avec MUI. Il devra réutiliser
-le cookie de session `HttpOnly` en envoyant les cookies avec les requêtes. Voir
-[TECHNOLOGIES.md](./TECHNOLOGIES.md); aucun code frontend n’est encore créé.
+Le frontend (React + TypeScript + Vite avec MUI) réutilise ce cookie de session.
+Ses tests se lancent avec `npm --prefix frontend test`. Voir
+[TECHNOLOGIES.md](./TECHNOLOGIES.md).
 
 Commandes utiles (identiques sous PowerShell et Linux/Bash) :
 
@@ -785,7 +782,13 @@ GET /api/v1/incidents/:incidentId
 POST /api/v1/incidents/:incidentId/resolve
 GET|POST /api/v1/rules
 GET|PATCH|DELETE /api/v1/rules/:ruleId
+GET /api/v1/default-rules
+GET /api/v1/rules/import/template
+POST /api/v1/rules/import
 GET|PATCH /api/v1/organization
+GET|POST /api/v1/organization/webhook-tokens
+DELETE /api/v1/organization/webhook-tokens/:tokenId
+POST /api/v1/webhooks/notifications
 POST /api/v1/organizations
 GET|POST /api/v1/members
 PATCH|DELETE /api/v1/members/:membershipId
@@ -796,15 +799,15 @@ GET /api/v1/runs/:runId
 ```
 
 `/health` vérifie la connexion à PostgreSQL et Redis. Les autres routes
-requièrent une session. Swagger UI est exposé sur `/docs` et le document
+requièrent une session, sauf `/webhooks/notifications`, qui demande un jeton. Swagger UI est exposé sur `/docs` et le document
 OpenAPI JSON sur `/docs-json`.
 
 Les listes acceptent `page` (1 par défaut), `pageSize` (25 par défaut, maximum
 100) et renvoient `data` et `pagination`. Les sites, règles, membres, contrôles,
 incidents et exécutions sont limités à l’organisation de la session. Le rôle
 `VIEWER` est en lecture seule ; `OPERATOR` peut modifier les sites, résoudre
-les incidents et lancer des contrôles ; les règles et membres sont réservés à
-`ADMIN`/`OWNER`. La création d’organisation est réservée au `OWNER`.
+les incidents et lancer des contrôles ; la modification des règles et des
+membres est réservée à `ADMIN`/`OWNER`. La création d’organisation est réservée au `OWNER`.
 
 `DELETE /sites/:siteId` désactive le suivi sans effacer l’historique.
 
@@ -856,6 +859,86 @@ les redirections. `IMPORT_ALLOW_PRIVATE_HOSTS=true` les autorise en développeme
 seulement. La synchronisation automatique de `SITES_ENDPOINT_URL` reste
 indépendante et ne désactive pas les sites créés ou importés ici.
 
+### Ajouter des règles
+
+Les rôles `OWNER` et `ADMIN` ajoutent des règles depuis la page « Règles » :
+
+1. **Saisie manuelle** : bouton « Nouvelle règle » (`POST /rules`).
+2. **Fichier CSV, XLS ou XLSX** : bouton « Importer des règles »
+   (`POST /rules/import`), 5 Mo et 500 règles maximum.
+
+La première ligne du fichier contient les titres du modèle
+(`GET /rules/import/template`). Sont obligatoires : « Identifiant »,
+« Description », « Erreurs concernées » et « Résultat », ainsi que « Type
+d’incident » pour un site en panne. Les valeurs sont celles de l’interface
+(« Site en panne ») ou de l’API (`BROKEN`). Une colonne inconnue fait refuser le
+fichier, pour ne pas perdre une condition sans le dire.
+
+`dryRun=true` vérifie sans rien enregistrer. Les lignes invalides ou en double
+sont ignorées et signalées. Une règle dont l’identifiant existe déjà est ignorée,
+sauf avec `updateExisting=true` : ses conditions sont alors remplacées par celles
+du fichier ; si la cellule « Active » est vide, son état ne change pas.
+
+### Notifications
+
+Un `OWNER` ou un `ADMIN` choisit les canaux dans la page « Organisation » : l’un,
+l’autre, les deux ou aucun.
+
+- **Courriel** (`emailNotificationsEnabled`, actif par défaut) : un message à
+  l’ouverture et à la fin de chaque incident.
+- **Webhook** (`webhookNotificationsEnabled`, inactif par défaut) : un programme
+  externe vient lire le résultat des cycles terminés. L’application n’appelle
+  aucune adresse externe.
+
+Créez un jeton par programme (10 au maximum). Il n’est affiché qu’une fois : seule
+son empreinte est enregistrée. Le supprimer bloque aussitôt le programme.
+
+```sh
+curl -X POST https://monitor.exemple.fr/api/v1/webhooks/notifications \
+  -H "Authorization: Bearer bwd_..." \
+  -H "Content-Type: application/json" \
+  -d '{"limit": 1}'
+```
+
+```json
+{
+  "organization": { "id": "...", "name": "Exemple" },
+  "cycles": [
+    {
+      "id": "...",
+      "startedAt": "2026-12-15T10:00:00.000Z",
+      "finishedAt": "2026-12-15T10:02:10.000Z",
+      "sites": [
+        {
+          "siteId": "...",
+          "name": "Site A",
+          "url": "https://a.fr/",
+          "clientName": null,
+          "state": "BROKEN",
+          "reason": "HTTP 500",
+          "notifications": [
+            { "incidentId": "...", "event": "OPENED", "incidentType": "HTTP_ERROR", "at": "..." }
+          ],
+          "pages": [
+            { "pageId": "...", "url": "https://a.fr/", "label": null, "state": "BROKEN", "check": { "verdict": "BROKEN" } }
+          ]
+        }
+      ]
+    }
+  ]
+}
+```
+
+Un cycle est un passage de planification de l’organisation : il se termine quand
+toutes ses pages ont été contrôlées. Les contrôles lancés à la main n’en font pas
+partie. `check` vaut `null` si la page n’a pas pu être contrôlée. Les cycles sont
+enregistrés seulement si le webhook est actif, et les 50 derniers sont gardés.
+
+Plusieurs cycles peuvent se terminer entre deux appels : demandez-en plusieurs
+avec `limit` (1 par défaut, 50 au maximum) et ignorez les `id` déjà traités.
+Réponses d’erreur : `401` jeton invalide, `403` webhook désactivé, `429` trop
+d’appels.
+
 ### Limitation de débit
 
 Au-delà de ces limites, l’API répond `429` avec un message en français et
@@ -868,7 +951,8 @@ donc partagés entre plusieurs instances de l’API.
 | `auth/login`, tous les essais | 30 / 15 min | IP | `RATE_LIMIT_LOGIN_PER_IP` |
 | `auth/forgot-password` et `auth/reset-password`, chacune | 5 / 15 min | IP | `RATE_LIMIT_PASSWORD_RESET_PER_IP` |
 | `runs/site` et `runs/batch`, ensemble | 10 / min | organisation | `RATE_LIMIT_RUNS_PER_MINUTE` |
-| `sites/import/*`, ensemble | 20 / min | organisation | `RATE_LIMIT_IMPORTS_PER_MINUTE` |
+| `sites/import/*` et `rules/import`, ensemble | 20 / min | organisation | `RATE_LIMIT_IMPORTS_PER_MINUTE` |
+| `webhooks/notifications` | 60 / min | IP | `RATE_LIMIT_WEBHOOK_PER_MINUTE` |
 | Toutes les routes avec session | 300 / min | utilisateur | `RATE_LIMIT_USER_PER_MINUTE` |
 
 `RATE_LIMIT_AUTH_WINDOW_MINUTES` règle la fenêtre de 15 minutes. `/health`,
@@ -887,10 +971,15 @@ frontend, sur le réseau `edge`. Pour la production, voir
 ## Résultats et limites actuelles
 
 L’API fournit maintenant les premiers contrats CRUD et de consultation. Les
-règles sont stockées par organisation, mais le worker applique encore les
-règles du fichier `rules/error-rules.json` jusqu’à l’étape 4. Le suivi fin de
-l’avancement des exécutions manuelles et leur intégration complète au worker
-restent à terminer et valider.
+règles sont stockées par organisation et appliquées par le worker au contrôle
+suivant :
+
+- les règles actives de l’organisation passent avant les règles par défaut ; la
+  première qui correspond l’emporte ;
+- une règle qui reprend l’identifiant d’une règle par défaut la remplace, ou la
+  désactive si elle est inactive ;
+- une expression régulière trop lente est refusée à l’enregistrement ; si elle
+  bloque tout de même un contrôle, elle est ignorée pendant 10 minutes.
 
 Les résultats sont enregistrés dans PostgreSQL (`Site`, `Check`, `Incident`).
 Le juge IA et la calibration automatique du bruit ne sont pas encore branchés

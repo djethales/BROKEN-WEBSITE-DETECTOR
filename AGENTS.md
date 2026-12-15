@@ -9,12 +9,14 @@ the only client-facing data boundary; PostgreSQL is accessed through Prisma.
 - `src/agents/`: site sync and Playwright inspection.
 - `src/workers/`, `src/queues/`: BullMQ scheduling and processing.
 - `src/orchestrator/`: site/incident state transitions.
-- `src/rules/`: file-backed detection rules and evaluation.
+- `src/rules/`: default rules (file), organization rules (database), merge and evaluation.
+- `src/webhooks/`: webhook tokens and finished notification cycles (read by external programs).
 - `prisma/`: schema and ordered PostgreSQL migrations.
 - `test/`: Jest tests.
 
 ## Commands
 - `npm test` — all Jest suites.
+- `npm --prefix frontend test` — frontend tests (Vitest, Testing Library).
 - `npm run build` — TypeScript build.
 - `npm run prisma:generate` — generate Prisma Client.
 - `npm run prisma:migrate` — apply committed migrations.
@@ -80,10 +82,12 @@ the only client-facing data boundary; PostgreSQL is accessed through Prisma.
   compressé); la compilation réussit malgré cet avertissement.
 
 ### Suite à reprendre
-1. Continuer l’étape 6 du prompt avec le point 5 (fiche détaillée de site), puis
-   les points 6 à 9 (incidents, règles, membres/organisation et contrôles
-   groupés), en consommant uniquement les routes API existantes et en testant
-   les autorisations par rôle.
+1. Les points 5 à 9 de l’étape 6 sont codés (fiche de site, incidents, règles,
+   organisation/membres, contrôle groupé, page des exécutions) et couverts par
+   `frontend/src/pages.test.tsx` avec une API simulée. Les parcours principaux
+   ont aussi été vérifiés dans un navigateur avec l’API réelle le 2026-12-15
+   (ordinateur et 390 px), avec une organisation temporaire supprimée ensuite.
+   Code commun : `frontend/src/ui.tsx` et `frontend/src/runs.tsx`.
 2. Terminer l’étape 7 : tests et vérification de bout en bout avec une session
    de test autorisée, sans présenter les données de démonstration utilisées
    pour l’aperçu visuel comme des données réelles.

@@ -19,7 +19,7 @@
     "check:sites:csv": "tsx src/cli/check-sites.ts",
     "test": "jest --runInBand --passWithNoTests",
     "test:unit": "jest --runInBand --testPathPattern=test/unit",
-    "test:integration": "npm run build && node --test test/integration/organization-export.integration.cjs test/integration/rate-limit.integration.cjs test/integration/site-import.integration.cjs",
+    "test:integration": "npm run build && node --test test/integration/organization-export.integration.cjs test/integration/rate-limit.integration.cjs test/integration/site-import.integration.cjs test/integration/rule-import.integration.cjs test/integration/webhooks.integration.cjs",
     "fixtures": "tsx test/fixtures/server.ts"
   },
   "dependencies": {

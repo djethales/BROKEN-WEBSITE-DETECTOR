@@ -6,6 +6,7 @@ jest.mock('@nestjs/common', () => ({
     log(): void {}
   },
 }));
+jest.mock('../src/webhooks/notification-cycle', () => ({}));
 jest.mock('../src/config/env', () => ({ ENV: Symbol('ENV') }));
 jest.mock('../src/prisma/prisma.module', () => ({ PrismaService: class {} }));
 
@@ -35,8 +36,8 @@ describe('dispatchDuePages', () => {
     };
     await expect(dispatchDuePages(duePages, queue)).resolves.toEqual({ queued: 2, skipped: 1 });
     expect(jobs['inspect-url-failed-page']?.remove).toHaveBeenCalledTimes(1);
-    expect(queue.add).toHaveBeenNthCalledWith(1, 'inspect-url-failed-page', duePages[1]);
-    expect(queue.add).toHaveBeenNthCalledWith(2, 'inspect-url-new-page', duePages[2]);
+    expect(queue.add).toHaveBeenNthCalledWith(1, 'inspect-url-failed-page', duePages[1], undefined);
+    expect(queue.add).toHaveBeenNthCalledWith(2, 'inspect-url-new-page', duePages[2], undefined);
   });
 });
 
@@ -52,12 +53,14 @@ describe('MonitoringScheduler', () => {
       getJob: jest.fn().mockResolvedValue(undefined),
       add: jest.fn().mockResolvedValue(undefined),
     };
+    const closeAbandoned = jest.fn();
     const scheduler = new MonitoringScheduler(
       { SYNC_INTERVAL_CRON: '0 * * * *', BATCH_INTERVAL_CRON: '* * * * *' } as never,
       { $queryRaw: queryRaw } as never,
       {} as never,
       {} as never,
       inspectQueue as never,
+      { open: jest.fn().mockResolvedValue(new Map([['org-b', 'cycle-b']])), closeAbandoned } as never,
     );
 
     await expect(scheduler.enqueueDueSites()).resolves.toEqual({ queued: 3, skipped: 0 });
@@ -66,5 +69,11 @@ describe('MonitoringScheduler', () => {
     expect(String(queryRaw.mock.calls[0][0])).toContain('ROW_NUMBER() OVER');
     expect(String(queryRaw.mock.calls[0][0])).toContain('"maxSitesPerCycle"');
     expect(inspectQueue.add).toHaveBeenCalledTimes(3);
+    expect(closeAbandoned).toHaveBeenCalledTimes(1);
+    expect(inspectQueue.add.mock.calls.map((call) => call[1].cycleId)).toEqual([
+      undefined,
+      undefined,
+      'cycle-b',
+    ]);
   });
 });

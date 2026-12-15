@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { BadRequestException, Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/auth.types';
 import { ENV, type Env } from '../config/env';
@@ -11,7 +11,7 @@ import {
   type RejectedRow,
 } from './candidates';
 import type { ApiImportDto, ApiPreviewDto, FileImportDto, FilePreviewDto } from './import.dto';
-import { ImportError } from './import-error';
+import { explainImportErrors, requireFile } from './import-request';
 import { describePayload, payloadCandidates } from './json-payload';
 import { fetchRemoteJson } from './remote-json';
 import { previewTable, readTableFile, tableCandidates } from './table-file';
@@ -42,24 +42,24 @@ export class ImportService {
   ) {}
 
   previewFile(file: Buffer | undefined, dto: FilePreviewDto) {
-    return this.run(async () =>
-      previewTable(await readTableFile(this.requireFile(file), dto.sheet), dto.hasHeader),
+    return explainImportErrors(async () =>
+      previewTable(await readTableFile(requireFile(file), dto.sheet), dto.hasHeader),
     );
   }
 
   importFile(user: AuthenticatedUser, file: Buffer | undefined, dto: FileImportDto) {
-    return this.run(async () => {
-      const table = await readTableFile(this.requireFile(file), dto.sheet);
+    return explainImportErrors(async () => {
+      const table = await readTableFile(requireFile(file), dto.sheet);
       return this.importCandidates(user, tableCandidates(table, dto), dto.dryRun ?? false);
     });
   }
 
   previewApi(dto: ApiPreviewDto) {
-    return this.run(async () => ({ roots: describePayload(await this.fetch(dto)) }));
+    return explainImportErrors(async () => ({ roots: describePayload(await this.fetch(dto)) }));
   }
 
   importApi(user: AuthenticatedUser, dto: ApiImportDto) {
-    return this.run(async () =>
+    return explainImportErrors(async () =>
       this.importCandidates(
         user,
         payloadCandidates(await this.fetch(dto), dto),
@@ -146,20 +146,5 @@ export class ImportService {
       headerValue: dto.headerValue,
       allowPrivateHosts: this.env.IMPORT_ALLOW_PRIVATE_HOSTS,
     });
-  }
-
-  private requireFile(file: Buffer | undefined): Buffer {
-    if (!file?.length) {
-      throw new ImportError('Choisissez un fichier CSV, XLS ou XLSX non vide.');
-    }
-    return file;
-  }
-
-  private async run<T>(action: () => Promise<T>): Promise<T> {
-    try {
-      return await action();
-    } catch (error) {
-      throw error instanceof ImportError ? new BadRequestException(error.message) : error;
-    }
   }
 }

@@ -4,10 +4,20 @@ import { ApiController } from './api.controller';
 import { ApiService } from './api.service';
 import { ImportController } from '../imports/import.controller';
 import { ImportService } from '../imports/import.service';
+import { RuleImportController } from '../imports/rule-import.controller';
+import { RuleImportService } from '../imports/rule-import.service';
+import { WebhooksController, WebhookTokensController } from '../webhooks/webhooks.controller';
+import { WebhooksService } from '../webhooks/webhooks.service';
 
 @Module({
   imports: [QueueModule],
-  controllers: [ApiController, ImportController],
-  providers: [ApiService, ImportService],
+  controllers: [
+    ApiController,
+    ImportController,
+    RuleImportController,
+    WebhooksController,
+    WebhookTokensController,
+  ],
+  providers: [ApiService, ImportService, RuleImportService, WebhooksService],
 })
 export class ApiModule {}

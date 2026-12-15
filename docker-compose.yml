@@ -38,8 +38,6 @@ services:
       dockerfile: Dockerfile.worker
     env_file: .env
     command: sh -c "npx prisma migrate deploy && node dist/main.worker.js"
-    volumes:
-      - ./exports:/app/exports
     depends_on:
       postgres:
         condition: service_healthy

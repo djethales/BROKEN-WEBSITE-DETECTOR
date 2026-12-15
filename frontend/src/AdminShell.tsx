@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { createContext, useCallback, useContext, useEffect, useState, type FormEvent } from 'react';
 import {
   Alert,
   Box,
@@ -16,15 +16,25 @@ import MonitorHeartRoundedIcon from '@mui/icons-material/MonitorHeartRounded';
 import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
 import WarningAmberRoundedIcon from '@mui/icons-material/WarningAmberRounded';
 import HistoryRoundedIcon from '@mui/icons-material/HistoryRounded';
+import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
+import RuleRoundedIcon from '@mui/icons-material/RuleRounded';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { ApiError, authApi, type SessionUser } from './api';
+import { roleLabel } from './presentation';
 
 const navigation = [
   { label: 'Tableau de bord', to: '/dashboard', icon: DashboardRoundedIcon },
   { label: 'Sites surveillés', to: '/sites', icon: MonitorHeartRoundedIcon },
-  { label: 'Incidents', to: '/dashboard#incidents', icon: WarningAmberRoundedIcon },
-  { label: 'Exécutions', to: '/dashboard#runs', icon: HistoryRoundedIcon },
+  { label: 'Incidents', to: '/incidents', icon: WarningAmberRoundedIcon },
+  { label: 'Exécutions', to: '/runs', icon: HistoryRoundedIcon },
+  { label: 'Règles', to: '/rules', icon: RuleRoundedIcon },
+  { label: 'Organisation', to: '/organization', icon: GroupsRoundedIcon },
 ];
+
+const RefreshUserContext = createContext<() => Promise<void>>(async () => undefined);
+
+/** Relit la session, par exemple après un changement du nom de l'organisation. */
+export const useRefreshUser = () => useContext(RefreshUserContext);
 
 export function AdminShell() {
   const navigate = useNavigate();
@@ -56,6 +66,10 @@ export function AdminShell() {
   useEffect(() => {
     void loadSession();
   }, [loadSession]);
+
+  const refreshUser = useCallback(async () => {
+    setUser(await authApi.currentUser());
+  }, []);
 
   async function handleLogout() {
     setLogoutError('');
@@ -120,8 +134,7 @@ export function AdminShell() {
           <Box component="nav" aria-label="Navigation principale" className="admin-nav">
             {navigation.map(({ label, to, icon: Icon }) => {
               const isSelected =
-                location.pathname === to.split('#')[0] &&
-                (!to.includes('#') || location.hash === `#${to.split('#')[1]}`);
+                location.pathname === to || location.pathname.startsWith(`${to}/`);
               return (
                 <Link
                   key={to}
@@ -180,7 +193,7 @@ export function AdminShell() {
                 <Typography variant="body2" fontWeight={700} noWrap>
                   {user.email}
                 </Typography>
-                <Typography variant="caption">{user.role}</Typography>
+                <Typography variant="caption">{roleLabel(user.role)}</Typography>
               </Box>
               <IconButton
                 className="topbar-logout"
@@ -198,7 +211,9 @@ export function AdminShell() {
                 {logoutError}
               </Alert>
             )}
-            <Outlet context={user} />
+            <RefreshUserContext.Provider value={refreshUser}>
+              <Outlet context={user} />
+            </RefreshUserContext.Provider>
           </Box>
         </Box>
       </Box>

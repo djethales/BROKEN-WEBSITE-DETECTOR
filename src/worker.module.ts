@@ -7,7 +7,8 @@ import {
   SyncSitesProcessor,
 } from './workers/processors';
 import { MonitoringScheduler } from './workers/monitoring.scheduler';
-import { SiteHistoryExportService } from './workers/site-history-export';
+import { NotificationCycleService } from './workers/notification-cycles.service';
+import { SiteHistoryService } from './workers/site-history';
 
 @Module({
   imports: [AppModule],
@@ -17,7 +18,8 @@ import { SiteHistoryExportService } from './workers/site-history-export';
     DueSitesProcessor,
     InspectionProcessor,
     NotificationProcessor,
-    SiteHistoryExportService,
+    SiteHistoryService,
+    NotificationCycleService,
   ],
 })
 export class WorkerModule {}

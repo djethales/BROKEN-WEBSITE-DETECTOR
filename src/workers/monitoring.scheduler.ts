@@ -9,7 +9,8 @@ import {
   QUEUE_INSPECT,
   QUEUE_SYNC,
 } from '../queues/queues';
-import { dispatchDuePages, type DuePage } from './dispatch-due-sites';
+import { dispatchDuePages, isCyclePageQueued, type DuePage } from './dispatch-due-sites';
+import { NotificationCycleService } from './notification-cycles.service';
 
 type SchedulerEnv = Pick<Env, 'SYNC_INTERVAL_CRON' | 'BATCH_INTERVAL_CRON'>;
 
@@ -23,6 +24,7 @@ export class MonitoringScheduler implements OnModuleInit {
     @InjectQueue(QUEUE_SYNC) private readonly syncQueue: Queue,
     @InjectQueue(QUEUE_BATCH) private readonly batchQueue: Queue,
     @InjectQueue(QUEUE_INSPECT) private readonly inspectQueue: Queue,
+    private readonly cycles: NotificationCycleService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -42,6 +44,9 @@ export class MonitoringScheduler implements OnModuleInit {
   }
 
   async enqueueDueSites(): Promise<{ queued: number; skipped: number }> {
+    await this.cycles.closeAbandoned((pageId, cycleId) =>
+      isCyclePageQueued(this.inspectQueue, pageId, cycleId),
+    );
     const now = new Date();
     const pages = await this.prisma.$queryRaw<DuePage[]>`
       WITH due_sites AS (
@@ -88,15 +93,24 @@ export class MonitoringScheduler implements OnModuleInit {
       ORDER BY page."organizationId", page."nextCheckAt", page."id"
     `;
 
-    const result = await dispatchDuePages(pages, {
-      getJob: (jobId) => this.inspectQueue.getJob(jobId),
-      add: (jobId, page) =>
-        this.inspectQueue.add(
-          'inspect-url',
-          { siteUrlId: page.id, siteId: page.siteId, organizationId: page.organizationId },
-          { ...defaultJobOptions, jobId },
-        ),
-    });
+    const result = await dispatchDuePages(
+      pages,
+      {
+        getJob: (jobId) => this.inspectQueue.getJob(jobId),
+        add: (jobId, page, cycleId) =>
+          this.inspectQueue.add(
+            'inspect-url',
+            {
+              siteUrlId: page.id,
+              siteId: page.siteId,
+              organizationId: page.organizationId,
+              ...(cycleId ? { cycleId } : {}),
+            },
+            { ...defaultJobOptions, jobId },
+          ),
+      },
+      (ready) => this.cycles.open(ready),
+    );
     const { queued, skipped } = result;
     this.logger.log({ queued, skipped }, 'contrôles planifiés');
     return result;

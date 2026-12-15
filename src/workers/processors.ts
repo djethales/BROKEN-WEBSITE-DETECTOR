@@ -19,7 +19,8 @@ import {
 } from '../queues/queues';
 import { markManualRunStarted, recordManualRunPage } from './manual-run-progress';
 import { MonitoringScheduler } from './monitoring.scheduler';
-import { SiteHistoryExportService } from './site-history-export';
+import { NotificationCycleService } from './notification-cycles.service';
+import { SiteHistoryService } from './site-history';
 import type { Job, Queue } from 'bullmq';
 
 interface InspectJobData {
@@ -28,6 +29,8 @@ interface InspectJobData {
   siteId: string;
   organizationId: string;
   manualRunId?: string;
+  /** Cycle de notification suivi pour le webhook. */
+  cycleId?: string;
 }
 
 interface NotificationJobData {
@@ -81,7 +84,8 @@ export class InspectionProcessor extends WorkerHost {
     private readonly inspector: InspectorService,
     private readonly rules: RulesService,
     private readonly stateMachine: StateMachineService,
-    private readonly siteHistoryExport: SiteHistoryExportService,
+    private readonly siteHistory: SiteHistoryService,
+    private readonly cycles: NotificationCycleService,
   ) {
     super();
   }
@@ -136,12 +140,13 @@ export class InspectionProcessor extends WorkerHost {
       return { skipped: true };
     }
 
-    const [inspection, knownNoise] = await Promise.all([
+    const [inspection, knownNoise, rules] = await Promise.all([
       this.inspector.inspect(page.url),
       this.prisma.knownNoise.findMany({
         where: { siteId: page.site.id, isActive: true },
         select: { signature: true },
       }),
+      this.rules.getRulesFor(data.organizationId),
     ]);
     const noiseSignatures = new Set(knownNoise.map((item) => item.signature));
     const analyses = inspection.captures.map((capture) =>
@@ -150,7 +155,7 @@ export class InspectionProcessor extends WorkerHost {
         dom: capture.dom,
         navigation: capture.navigation,
         noiseSignatures,
-        rules: this.rules.getRules(),
+        rules,
         visibleTextMinLength: this.env.VISIBLE_TEXT_MIN_LENGTH,
         ignoredThirdPartyDomains: this.env.IGNORED_THIRD_PARTY_DOMAINS,
         unknownThirdPartyPolicy: this.env.UNKNOWN_THIRD_PARTY_POLICY,
@@ -190,7 +195,7 @@ export class InspectionProcessor extends WorkerHost {
     });
 
     await this.stateMachine.apply(check.id);
-    await this.siteHistoryExport.captureCompletedCycle(page.site.id);
+    await this.siteHistory.captureCompletedCycle(page.site.id);
     this.logger.log(
       { siteId: page.site.id, siteUrlId: page.id, checkId: check.id, verdict: analysis.verdict },
       'contrôle terminé',
@@ -200,6 +205,9 @@ export class InspectionProcessor extends WorkerHost {
 
   /** La progression ne doit jamais relancer une inspection déjà faite. */
   private async recordProgress(data: InspectJobData, outcome: 'completed' | 'failed'): Promise<void> {
+    if (data.cycleId && data.siteUrlId) {
+      await this.cycles.completePage(data.cycleId, data.siteUrlId);
+    }
     if (!data.manualRunId) {
       return;
     }
@@ -237,7 +245,7 @@ export class NotificationProcessor extends WorkerHost {
     const incident = await this.prisma.incident.findUnique({
       where: { id: job.data.incidentId },
       include: {
-        site: true,
+        site: { include: { organization: { select: { emailNotificationsEnabled: true } } } },
         lastCheck: true,
         pages: {
           orderBy: { openedAt: 'asc' },
@@ -247,6 +255,13 @@ export class NotificationProcessor extends WorkerHost {
     });
     if (!incident) {
       throw new Error(`Incident introuvable : ${job.data.incidentId}`);
+    }
+    if (!incident.site.organization.emailNotificationsEnabled) {
+      this.logger.log(
+        { incidentId: incident.id, kind: job.data.kind },
+        'notification par courriel désactivée pour cette organisation',
+      );
+      return;
     }
 
     const recipients = incident.site.alertEmails.length

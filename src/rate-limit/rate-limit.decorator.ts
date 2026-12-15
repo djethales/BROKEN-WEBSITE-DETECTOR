@@ -8,6 +8,7 @@ export type RouteRateLimit =
   | 'forgot-password'
   | 'reset-password'
   | 'manual-runs'
-  | 'site-imports';
+  | 'site-imports'
+  | 'webhook';
 
 export const RateLimit = (limit: RouteRateLimit) => SetMetadata(RATE_LIMIT_KEY, limit);

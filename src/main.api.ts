@@ -30,6 +30,7 @@ async function bootstrap(): Promise<void> {
     .setDescription('API multi-tenant de surveillance des sites web.')
     .setVersion('1.0')
     .addCookieAuth('monitor_session', { type: 'apiKey', in: 'cookie' }, 'session')
+    .addBearerAuth({ type: 'http', scheme: 'bearer' }, 'webhook')
     .build();
   const openApi = SwaggerModule.createDocument(app, swaggerConfig);
   SwaggerModule.setup('docs', app, openApi, { jsonDocumentUrl: 'docs-json' });

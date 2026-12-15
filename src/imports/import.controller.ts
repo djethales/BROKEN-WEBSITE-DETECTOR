@@ -4,9 +4,7 @@ import {
   HttpCode,
   Post,
   UploadedFile,
-  UseInterceptors,
 } from '@nestjs/common';
-import { FileInterceptor } from '@nestjs/platform-express';
 import {
   ApiBadRequestResponse,
   ApiBody,
@@ -22,15 +20,8 @@ import { CurrentUser } from '../auth/current-user.decorator';
 import { Roles } from '../auth/roles.decorator';
 import { RateLimit } from '../rate-limit/rate-limit.decorator';
 import { ApiImportDto, ApiPreviewDto, FileImportDto, FilePreviewDto } from './import.dto';
-import { MAX_IMPORT_BYTES } from './import-error';
+import { UploadTable, type UploadedTable } from './import-request';
 import { ImportService } from './import.service';
-
-interface UploadedTable {
-  buffer: Buffer;
-}
-
-const UploadTable = () =>
-  UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_IMPORT_BYTES, files: 1 } }));
 
 const fileProperties = {
   file: { type: 'string', format: 'binary' },

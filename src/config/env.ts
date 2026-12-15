@@ -203,6 +203,7 @@ export const envSchema = z.object({
   RATE_LIMIT_PASSWORD_RESET_PER_IP: intEnv(5, 1),
   RATE_LIMIT_RUNS_PER_MINUTE: intEnv(10, 1),
   RATE_LIMIT_IMPORTS_PER_MINUTE: intEnv(20, 1),
+  RATE_LIMIT_WEBHOOK_PER_MINUTE: intEnv(60, 1),
   IMPORT_ALLOW_PRIVATE_HOSTS: boolEnv(false),
   RATE_LIMIT_USER_PER_MINUTE: intEnv(300, 1),
   BATCH_INTERVAL_CRON: z.string().optional().default('* * * * *'),

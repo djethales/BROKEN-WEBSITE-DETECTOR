@@ -3,13 +3,13 @@ import {
   Alert,
   Box,
   Button,
+  Checkbox,
   CircularProgress,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
   FormControl,
-  FormControlLabel,
   IconButton,
   InputAdornment,
   InputLabel,
@@ -17,7 +17,6 @@ import {
   Select,
   Snackbar,
   Stack,
-  Switch,
   TextField,
   Typography,
 } from '@mui/material';
@@ -27,7 +26,8 @@ import LanguageRoundedIcon from '@mui/icons-material/LanguageRounded';
 import PauseCircleOutlineRoundedIcon from '@mui/icons-material/PauseCircleOutlineRounded';
 import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
 import UploadFileRoundedIcon from '@mui/icons-material/UploadFileRounded';
-import { useOutletContext, useSearchParams } from 'react-router-dom';
+import PlayArrowRoundedIcon from '@mui/icons-material/PlayArrowRounded';
+import { Link, useOutletContext, useSearchParams } from 'react-router-dom';
 import {
   sitesApi,
   type PageResult,
@@ -37,10 +37,15 @@ import {
   type SiteState,
 } from '../api';
 import { StatusPill } from '../StatusPill';
+import { LaunchRunDialog, RunTracker, type LaunchedRun } from '../runs';
+import { plural } from '../ui';
 import { ImportSitesDialog } from './ImportSitesDialog';
+import { SiteEditorDialog } from './SiteEditorDialog';
 import { formatDateTime, siteStateLabel } from '../presentation';
 
 const pageSize = 10;
+/** Limite de l'API pour un contrôle groupé. */
+const maxBatchSites = 100;
 const siteStates: SiteState[] = [
   'HEALTHY',
   'BROKEN',
@@ -52,129 +57,6 @@ const siteStates: SiteState[] = [
 
 function messageFrom(error: unknown): string {
   return error instanceof Error ? error.message : 'La liste des sites est indisponible.';
-}
-
-function SiteEditorDialog({
-  site,
-  saving,
-  error,
-  onClose,
-  onSave,
-}: {
-  site: Site | null;
-  saving: boolean;
-  error: string;
-  onClose: () => void;
-  onSave: (input: SiteInput) => void;
-}) {
-  const [name, setName] = useState('');
-  const [url, setUrl] = useState('');
-  const [clientName, setClientName] = useState('');
-  const [criticality, setCriticality] = useState('0');
-  const [monitoringEnabled, setMonitoringEnabled] = useState(true);
-
-  useEffect(() => {
-    setName(site?.name ?? '');
-    setUrl(site?.url ?? '');
-    setClientName(site?.clientName ?? '');
-    setCriticality(String(site?.criticality ?? 0));
-    setMonitoringEnabled(site?.monitoringEnabled ?? true);
-  }, [site]);
-
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const input: SiteInput = {
-      name: name.trim(),
-      url: url.trim(),
-      ...(site
-        ? { clientName: clientName.trim() || null }
-        : clientName.trim()
-          ? { clientName: clientName.trim() }
-          : {}),
-      criticality: Number(criticality),
-      ...(site ? { monitoringEnabled } : {}),
-    };
-    onSave(input);
-  }
-
-  return (
-    <Dialog open onClose={saving ? undefined : onClose} fullWidth maxWidth="sm">
-      <Box component="form" onSubmit={submit}>
-        <DialogTitle className="dialog-heading">
-          <Typography className="page-kicker">{site ? 'MODIFICATION' : 'NOUVEAU SUIVI'}</Typography>
-          <Typography component="span" className="dialog-title">
-            {site ? 'Modifier le site' : 'Ajouter un site'}
-          </Typography>
-        </DialogTitle>
-        <DialogContent className="site-form">
-          <Typography className="dialog-description">
-            Les informations sont enregistrées dans votre espace d’organisation.
-          </Typography>
-          {error && <Alert severity="error">{error}</Alert>}
-          <TextField
-            autoFocus
-            required
-            fullWidth
-            label="Nom du site"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            inputProps={{ maxLength: 120 }}
-          />
-          <TextField
-            required
-            fullWidth
-            type="url"
-            label="Adresse principale"
-            placeholder="https://exemple.fr"
-            value={url}
-            onChange={(event) => setUrl(event.target.value)}
-            inputProps={{ maxLength: 2048 }}
-            helperText="Utilisez une adresse commençant par https:// ou http://."
-          />
-          <TextField
-            fullWidth
-            label="Client (facultatif)"
-            value={clientName}
-            onChange={(event) => setClientName(event.target.value)}
-            inputProps={{ maxLength: 120 }}
-          />
-          <TextField
-            fullWidth
-            type="number"
-            label="Criticité"
-            value={criticality}
-            onChange={(event) => setCriticality(event.target.value)}
-            inputProps={{ min: 0, max: 10, step: 1 }}
-            helperText="Valeur comprise entre 0 et 10."
-          />
-          {site && (
-            <FormControlLabel
-              control={
-                <Switch
-                  checked={monitoringEnabled}
-                  onChange={(event) => setMonitoringEnabled(event.target.checked)}
-                />
-              }
-              label="Surveillance active"
-            />
-          )}
-        </DialogContent>
-        <DialogActions className="dialog-actions">
-          <Button onClick={onClose} disabled={saving} className="cancel-action">
-            Annuler
-          </Button>
-          <Button
-            type="submit"
-            variant="contained"
-            disabled={saving || !name.trim() || !url.trim()}
-            className="primary-action"
-          >
-            {saving ? 'Enregistrement…' : site ? 'Enregistrer' : 'Créer le site'}
-          </Button>
-        </DialogActions>
-      </Box>
-    </Dialog>
-  );
 }
 
 export function SitesPage() {
@@ -198,6 +80,10 @@ export function SitesPage() {
   const [deactivating, setDeactivating] = useState(false);
   const [notice, setNotice] = useState('');
   const [importing, setImporting] = useState(false);
+  // La sélection est gardée d'une page de la liste à l'autre.
+  const [selection, setSelection] = useState<ReadonlyMap<string, string>>(new Map());
+  const [confirmingRun, setConfirmingRun] = useState(false);
+  const [launched, setLaunched] = useState<LaunchedRun | null>(null);
 
   useEffect(() => {
     setSearchInput(query);
@@ -278,6 +164,7 @@ export function SitesPage() {
     setDeactivateError('');
     try {
       await sitesApi.deactivate(deactivateTarget.id);
+      select([deactivateTarget], false);
       setNotice('La surveillance du site a été désactivée. Son historique est conservé.');
       setDeactivateTarget(null);
       setRefreshKey((key) => key + 1);
@@ -288,6 +175,22 @@ export function SitesPage() {
     }
   }
 
+  function select(sites: Site[], selected: boolean) {
+    setSelection((current) => {
+      const next = new Map(current);
+      for (const site of sites) {
+        if (!selected) {
+          next.delete(site.id);
+        } else if (next.size < maxBatchSites) {
+          next.set(site.id, site.name);
+        }
+      }
+      return next;
+    });
+  }
+
+  const selectable = result?.data.filter((site) => site.monitoringEnabled) ?? [];
+  const selectedOnPage = selectable.filter((site) => selection.has(site.id)).length;
   const total = result?.pagination.total ?? 0;
   const totalPages = result?.pagination.totalPages ?? 0;
   const hasFilters = Boolean(query || stateFilter || monitoringFilter);
@@ -326,6 +229,15 @@ export function SitesPage() {
           </Box>
         )}
       </Box>
+
+      {launched && (
+        <RunTracker
+          key={launched.run.id}
+          launched={launched}
+          onFinished={() => setRefreshKey((key) => key + 1)}
+          onClose={() => setLaunched(null)}
+        />
+      )}
 
       <Box className="sites-toolbar panel-card">
         <Box component="form" className="site-search" role="search" onSubmit={submitSearch}>
@@ -399,6 +311,24 @@ export function SitesPage() {
             </Typography>
           </Box>
           {loading && <CircularProgress size={20} aria-label="Chargement des sites" />}
+          {canWrite && selection.size > 0 && (
+            <Box className="selection-bar">
+              <Typography variant="caption">
+                {plural(selection.size, 'site sélectionné', 'sites sélectionnés')}
+                {selection.size >= maxBatchSites && ' (maximum)'}
+              </Typography>
+              <Button className="filter-submit" onClick={() => setSelection(new Map())}>
+                Effacer
+              </Button>
+              <Button
+                className="primary-action"
+                startIcon={<PlayArrowRoundedIcon />}
+                onClick={() => setConfirmingRun(true)}
+              >
+                Contrôler
+              </Button>
+            </Box>
+          )}
         </Box>
 
         {loading && !result ? (
@@ -417,6 +347,17 @@ export function SitesPage() {
           </Box>
         ) : result && result.data.length > 0 ? (
           <>
+            {canWrite && selectable.length > 0 && (
+              <Box component="label" className="select-page">
+                <Checkbox
+                  size="small"
+                  checked={selectedOnPage === selectable.length}
+                  indeterminate={selectedOnPage > 0 && selectedOnPage < selectable.length}
+                  onChange={(event) => select(selectable, event.target.checked)}
+                />
+                Sélectionner les sites actifs de cette page
+              </Box>
+            )}
             <Box className={`site-table${canWrite ? '' : ' is-read-only'}`}>
               <Box className="site-table-head" aria-hidden="true">
                 <span>Site</span>
@@ -430,11 +371,31 @@ export function SitesPage() {
                 <Box component="article" className="site-row" key={site.id}>
                   <Box className="site-cell site-main-cell">
                     <span className="site-cell-label">Site</span>
+                    {canWrite && (
+                      <Checkbox
+                        size="small"
+                        className="site-checkbox"
+                        checked={selection.has(site.id)}
+                        disabled={
+                          !selection.has(site.id) &&
+                          (!site.monitoringEnabled || selection.size >= maxBatchSites)
+                        }
+                        onChange={(event) => select([site], event.target.checked)}
+                        slotProps={{ input: { 'aria-label': `Sélectionner ${site.name}` } }}
+                      />
+                    )}
                     <Box className="site-avatar">
                       <LanguageRoundedIcon fontSize="small" />
                     </Box>
                     <Box className="site-name-copy">
-                      <Typography variant="body2" fontWeight={750} noWrap>
+                      <Typography
+                        component={Link}
+                        to={`/sites/${site.id}`}
+                        className="site-link"
+                        variant="body2"
+                        fontWeight={750}
+                        noWrap
+                      >
                         {site.name}
                       </Typography>
                       <Typography className="site-url" variant="caption" noWrap>
@@ -572,6 +533,19 @@ export function SitesPage() {
             }
           }}
           onSave={(input) => void saveSite(input)}
+        />
+      )}
+
+      {confirmingRun && (
+        <LaunchRunDialog
+          sites={[...selection].map(([id, name]) => ({ id, name }))}
+          onLaunched={(next) => {
+            setLaunched(next);
+            if (!next.alreadyInProgress) {
+              setSelection(new Map());
+            }
+          }}
+          onClose={() => setConfirmingRun(false)}
         />
       )}
 

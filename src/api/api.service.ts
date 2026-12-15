@@ -14,6 +14,7 @@ import { PrismaService } from '../prisma/prisma.module';
 import { AuthenticatedUser } from '../auth/auth.types';
 import { hashPassword } from '../auth/password';
 import { errorRuleSchema } from '../rules/rules.schema';
+import { isPatternTooSlow } from '../rules/safe-pattern';
 import { defaultJobOptions, QUEUE_INSPECT } from '../queues/queues';
 import { serializeSiteHistoryCsv } from '../common/site-history-csv';
 import {
@@ -67,6 +68,8 @@ const organizationSelect = {
   checkIntervalMinutes: true,
   recheckDelayMinutes: true,
   failureThreshold: true,
+  emailNotificationsEnabled: true,
+  webhookNotificationsEnabled: true,
   createdAt: true,
   updatedAt: true,
 } satisfies Prisma.OrganizationSelect;
@@ -513,6 +516,7 @@ export class ApiService {
     if (!valid.success) {
       throw new BadRequestException(valid.error.issues.map((issue) => issue.message));
     }
+    this.assertFastPatterns(valid.data);
     try {
       return await this.prisma.errorRule.create({
         data: {
@@ -566,6 +570,7 @@ export class ApiService {
     if (!valid.success) {
       throw new BadRequestException(valid.error.issues.map((issue) => issue.message));
     }
+    this.assertFastPatterns(valid.data);
     return this.prisma.errorRule.update({
       where: { id, organizationId: user.organizationId },
       data: proposed,
@@ -620,6 +625,8 @@ export class ApiService {
         checkIntervalMinutes: dto.checkIntervalMinutes,
         recheckDelayMinutes: dto.recheckDelayMinutes,
         failureThreshold: dto.failureThreshold,
+        emailNotificationsEnabled: dto.emailNotificationsEnabled,
+        webhookNotificationsEnabled: dto.webhookNotificationsEnabled,
       },
       select: organizationSelect,
     });
@@ -897,6 +904,21 @@ export class ApiService {
       throw new NotFoundException('Organisation introuvable.');
     }
     return organization.maxUrlsPerSite;
+  }
+
+  /** Une expression trop lente ralentirait les contrôles de toutes les organisations. */
+  private assertFastPatterns(rule: {
+    urlMatch?: string;
+    textMatch?: string;
+    statusMatch?: string;
+  }): void {
+    for (const pattern of [rule.urlMatch, rule.textMatch, rule.statusMatch]) {
+      if (pattern && isPatternTooSlow(pattern)) {
+        throw new BadRequestException(
+          'Cette expression est trop lente à évaluer. Simplifiez les répétitions imbriquées.',
+        );
+      }
+    }
   }
 
   private assertSameHost(primaryUrl: string, url: string): void {
