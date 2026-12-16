@@ -1,11 +1,10 @@
 import { InjectQueue, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Inject, Logger } from '@nestjs/common';
-import { INCIDENT_LABELS, type IncidentType } from '../common/types';
 import { toJson } from '../common/json';
 import { ENV, type Env, getEnv } from '../config/env';
 import { CollectorService } from '../agents/collector/collector.service';
 import { InspectorService } from '../agents/inspector/inspector.service';
-import { MailService } from '../mail/mail.module';
+import { MailService, type OutboundMail } from '../mail/mail.module';
 import { PrismaService } from '../prisma/prisma.module';
 import { StateMachineService } from '../orchestrator/state-machine.service';
 import { evaluateCheck, mergeAnalyses } from '../rules/evaluate';
@@ -31,11 +30,6 @@ interface InspectJobData {
   manualRunId?: string;
   /** Cycle de notification suivi pour le webhook. */
   cycleId?: string;
-}
-
-interface NotificationJobData {
-  incidentId: string;
-  kind: 'open' | 'resolve';
 }
 
 @Processor(QUEUE_SYNC)
@@ -222,79 +216,25 @@ export class InspectionProcessor extends WorkerHost {
   }
 }
 
+/** Envoie les courriels préparés par IncidentDigestService. */
 @Processor(QUEUE_NOTIFY)
 export class NotificationProcessor extends WorkerHost {
   private readonly logger = new Logger(NotificationProcessor.name);
 
-  constructor(
-    @Inject(ENV) private readonly env: Env,
-    private readonly prisma: PrismaService,
-    private readonly mail: MailService,
-  ) {
+  constructor(private readonly mail: MailService) {
     super();
   }
 
-  async process(job: Job<NotificationJobData>): Promise<void> {
-    if (
-      job.name !== 'notify' ||
-      !job.data?.incidentId ||
-      (job.data.kind !== 'open' && job.data.kind !== 'resolve')
-    ) {
-      throw new Error('Données de notification invalides');
-    }
-    const incident = await this.prisma.incident.findUnique({
-      where: { id: job.data.incidentId },
-      include: {
-        site: { include: { organization: { select: { emailNotificationsEnabled: true } } } },
-        lastCheck: true,
-        pages: {
-          orderBy: { openedAt: 'asc' },
-          include: { siteUrl: { select: { url: true, label: true } } },
-        },
-      },
-    });
-    if (!incident) {
-      throw new Error(`Incident introuvable : ${job.data.incidentId}`);
-    }
-    if (!incident.site.organization.emailNotificationsEnabled) {
-      this.logger.log(
-        { incidentId: incident.id, kind: job.data.kind },
-        'notification par courriel désactivée pour cette organisation',
-      );
+  async process(job: Job<OutboundMail>): Promise<void> {
+    if (job.name === 'notify') {
+      // Ancien job, un par incident : le courriel groupé reprend cet incident.
       return;
     }
-
-    const recipients = incident.site.alertEmails.length
-      ? [...new Set(incident.site.alertEmails)]
-      : [this.env.ADMIN_ALERT_EMAIL];
-    const resolved = job.data.kind === 'resolve';
-    const check = incident.lastCheck;
-    const incidentType: IncidentType = incident.type;
-    const pageLines = incident.pages.length
-      ? incident.pages.map((page) => {
-          const label = page.siteUrl.label ? ` (${page.siteUrl.label})` : '';
-          const status = page.resolvedAt ? 'rétablie' : 'en panne';
-          return `- ${page.siteUrl.url}${label} : ${INCIDENT_LABELS[page.type]}, ${status}`;
-        })
-      : [`- ${incident.site.url}`];
-    await this.mail.send({
-      to: recipients,
-      subject: `[Monitor] ${resolved ? 'Site rétabli' : 'Incident'} : ${incident.site.name}`,
-      text: [
-        `Site : ${incident.site.name}`,
-        `Incident : ${INCIDENT_LABELS[incidentType]}`,
-        `Pages touchées :`,
-        ...pageLines,
-        `État : ${resolved ? 'résolu' : 'ouvert'}`,
-        `Détail : ${check.reason ?? 'Aucun détail disponible.'}`,
-        `Date du contrôle : ${check.startedAt.toISOString()}`,
-      ].join('\n'),
-    });
-
-    await this.prisma.incident.update({
-      where: { id: incident.id },
-      data: resolved ? { notifiedResolvedAt: new Date() } : { notifiedOpenAt: new Date() },
-    });
-    this.logger.log({ incidentId: incident.id, kind: job.data.kind }, 'notification envoyée');
+    if (job.name !== 'send-mail' || !job.data?.to?.length || !job.data.subject) {
+      throw new Error('Données de notification invalides');
+    }
+    const { to, subject, text } = job.data;
+    await this.mail.send({ to, subject, text });
+    this.logger.log({ recipients: to.length }, 'notification envoyée');
   }
 }

@@ -216,28 +216,16 @@ describe('InspectionProcessor', () => {
 });
 
 describe('NotificationProcessor', () => {
-  it.each([true, false])('sends the email only when the channel is enabled (%s)', async (enabled) => {
+  it('sends a prepared mail and ignores the former per-incident jobs', async () => {
     const send = jest.fn();
-    const update = jest.fn();
-    const incident = {
-      id: 'i1',
-      type: 'HTTP_ERROR',
-      pages: [],
-      lastCheck: { reason: null, startedAt: during },
-      site: {
-        name: 'Site',
-        url: 'https://a.fr/',
-        alertEmails: ['alerte@exemple.test'],
-        organization: { emailNotificationsEnabled: enabled },
-      },
-    };
-    const processor = new NotificationProcessor(
-      { ADMIN_ALERT_EMAIL: 'admin@exemple.test' } as never,
-      { incident: { findUnique: jest.fn().mockResolvedValue(incident), update } } as never,
-      { send } as never,
-    );
+    const processor = new NotificationProcessor({ send } as never);
+    const mail = { to: ['a@exemple.test'], subject: 'Sujet', text: 'Texte' };
     await processor.process({ name: 'notify', data: { incidentId: 'i1', kind: 'open' } } as never);
-    expect(send).toHaveBeenCalledTimes(enabled ? 1 : 0);
-    expect(update).toHaveBeenCalledTimes(enabled ? 1 : 0);
+    expect(send).not.toHaveBeenCalled();
+    await processor.process({ name: 'send-mail', data: mail } as never);
+    expect(send).toHaveBeenCalledWith(mail);
+    await expect(
+      processor.process({ name: 'send-mail', data: { ...mail, to: [] } } as never),
+    ).rejects.toThrow('invalides');
   });
 });

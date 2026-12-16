@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -9,6 +10,7 @@ import { ENV, type Env } from '../config/env';
 import { MailService } from '../mail/mail.module';
 import { PrismaService } from '../prisma/prisma.module';
 import type { AuthenticatedUser } from './auth.types';
+import type { MembershipRole } from '@prisma/client';
 import { hashPassword, INVALID_PASSWORD_HASH, verifyPassword } from './password';
 
 function tokenDigest(token: string): string {
@@ -22,6 +24,12 @@ export interface LoginResult {
   token: string;
   expiresAt: Date;
   user: Omit<AuthenticatedUser, 'sessionId'>;
+}
+
+export interface UserOrganization {
+  id: string;
+  name: string;
+  role: MembershipRole;
 }
 
 @Injectable()
@@ -117,6 +125,47 @@ export class AuthService {
       organizationName: session.membership.organization.name,
       role: session.membership.role,
       sessionId: session.id,
+    };
+  }
+
+  async listOrganizations(user: AuthenticatedUser): Promise<UserOrganization[]> {
+    const memberships = await this.prisma.membership.findMany({
+      where: { userId: user.userId, organization: { isActive: true } },
+      select: { role: true, organization: { select: { id: true, name: true } } },
+      orderBy: [{ organization: { name: 'asc' } }, { id: 'asc' }],
+    });
+    return memberships.map(({ role, organization }) => ({ ...organization, role }));
+  }
+
+  /**
+   * Rattache la session à une autre organisation de l'utilisateur. Le rôle
+   * appliqué ensuite est celui qu'il possède dans cette organisation.
+   */
+  async switchOrganization(
+    user: AuthenticatedUser,
+    organizationId: string,
+  ): Promise<LoginResult['user']> {
+    const membership = await this.prisma.membership.findFirst({
+      where: { userId: user.userId, organizationId, organization: { isActive: true } },
+      include: { organization: { select: { name: true } } },
+    });
+    if (!membership) {
+      throw new ForbiddenException('Vous n’avez pas accès à cette organisation.');
+    }
+    const updated = await this.prisma.session.updateMany({
+      where: { id: user.sessionId, revokedAt: null },
+      data: { membershipId: membership.id },
+    });
+    if (updated.count !== 1) {
+      throw new UnauthorizedException('Session invalide ou expirée.');
+    }
+    return {
+      userId: user.userId,
+      email: user.email,
+      membershipId: membership.id,
+      organizationId: membership.organizationId,
+      organizationName: membership.organization.name,
+      role: membership.role,
     };
   }
 

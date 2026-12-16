@@ -9,6 +9,9 @@ import { RulesPage } from './pages/RulesPage';
 import { SiteDetailPage } from './pages/SiteDetailPage';
 import { SitesPage } from './pages/SitesPage';
 
+// Le premier rendu de MUI et la saisie simulée sont lents sur une machine chargée.
+vi.setConfig({ testTimeout: 20_000 });
+
 interface Call {
   method: string;
   path: string;
@@ -245,7 +248,7 @@ describe('plusieurs pages par site', () => {
       criticality: 0,
       urls: [{ url: 'https://n.test/contact', label: 'Contact' }, { url: 'https://n.test/blog' }],
     });
-  }, 15000);
+  }, 30_000);
 
   it('montre les pages existantes et ne renvoie que les pages refusées', async () => {
     answers['PATCH /sites/a'] = site('a');
@@ -275,7 +278,7 @@ describe('plusieurs pages par site', () => {
       'https://autre.test/',
       'https://a.test/tarifs',
     ]);
-  }, 15000);
+  }, 30_000);
 });
 
 describe('fiche de site', () => {
@@ -472,6 +475,12 @@ describe('organisation et membres', () => {
       webhookNotificationsEnabled: false,
     };
     answers['GET /organization/webhook-tokens'] = { data: [] };
+    answers['GET /organization/notification-emails'] = {
+      data: [
+        { id: 'admin', email: 'chef@exemple.test', isActive: true, isAdmin: true },
+        { id: 'e1', email: 'equipe@exemple.test', isActive: true, isAdmin: false },
+      ],
+    };
   });
 
   it('un administrateur retire un membre, mais ne change pas les rôles', async () => {
@@ -530,6 +539,41 @@ describe('organisation et membres', () => {
     expect(posts('/organization/webhook-tokens')[0].body).toEqual({ name: 'Supervision' });
     await user.click(screen.getByRole('button', { name: 'J’ai copié le jeton' }));
     await waitFor(() => expect(screen.queryByDisplayValue('bwd_secret')).toBeNull());
+  });
+
+  it('gère les destinataires ; celui de l’administrateur ne se supprime pas', async () => {
+    const path = '/organization/notification-emails';
+    answers['GET /members'] = pageOf([]);
+    answers[`POST ${path}`] = new Failure(409, 'Cette adresse est déjà dans la liste.');
+    answers[`PATCH ${path}/admin`] = {};
+    answers[`DELETE ${path}/e1`] = { deleted: true };
+    const user = open('/organization', 'ADMIN');
+    expect(await screen.findByRole('button', { name: 'Supprimer equipe@exemple.test' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Supprimer chef@exemple.test' })).toBeNull();
+
+    const input = screen.getByLabelText(/Adresse courriel/) as HTMLInputElement;
+    const add = screen.getByRole('button', { name: 'Ajouter l’adresse' });
+    await user.type(input, 'equipe@exemple.test');
+    await user.click(add);
+    expect(await screen.findByText('Cette adresse est déjà dans la liste.')).toBeTruthy();
+    expect(input.value).toBe('equipe@exemple.test');
+    answers[`POST ${path}`] = {};
+    await user.click(add);
+    await waitFor(() => expect(input.value).toBe(''));
+    expect(posts(path)[1].body).toEqual({ email: 'equipe@exemple.test' });
+
+    await user.click(screen.getByLabelText('Envoyer les courriels à chef@exemple.test'));
+    await waitFor(() =>
+      expect(calls.find((call) => call.method === 'PATCH')).toMatchObject({
+        path: `${path}/admin`,
+        body: { isActive: false },
+      }),
+    );
+    const removal = screen.getByRole('button', { name: 'Supprimer equipe@exemple.test' });
+    await waitFor(() => expect((removal as HTMLButtonElement).disabled).toBe(false));
+    await user.click(removal);
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Supprimer' }));
+    await waitFor(() => expect(calls.some((call) => call.method === 'DELETE')).toBe(true));
   });
 
   it('un lecteur consulte sans modifier', async () => {

@@ -10,6 +10,8 @@ Statut : validé le 2026-12-11 — étapes 1, 2 et 3 faites (commit 7972cf5).
 - Réglages hérités du site : alertes, fréquence, criticité, bruit connu.
 - Un seul incident par site, qui liste les pages touchées.
 - Notification à l'ouverture et à la résolution seulement, jamais à l'aggravation.
+  Depuis le 2026-12-16 : un seul courriel groupé par organisation, voir
+  « Notifications » dans le README.
 - Limite `Organization.maxUrlsPerSite`, 10 par défaut.
 
 ## Modèle

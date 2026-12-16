@@ -13,7 +13,7 @@ import {
   TextField,
 } from '@mui/material';
 import { useOutletContext } from 'react-router-dom';
-import { useRefreshUser } from '../AdminShell';
+import { useRefreshUser, useSwitchOrganization } from '../AdminShell';
 import {
   membersApi,
   organizationApi,
@@ -196,7 +196,7 @@ function CreateOrganizationDialog({
   onCreated,
   onClose,
 }: {
-  onCreated: () => void;
+  onCreated: (organization: Organization) => void;
   onClose: () => void;
 }) {
   const [name, setName] = useState('');
@@ -209,8 +209,7 @@ function CreateOrganizationDialog({
     setSaving(true);
     setError('');
     try {
-      await organizationApi.create({ name: name.trim(), slug: slug.trim() });
-      onCreated();
+      onCreated(await organizationApi.create({ name: name.trim(), slug: slug.trim() }));
       onClose();
     } catch (saveError: unknown) {
       setError(errorMessage(saveError));
@@ -263,6 +262,7 @@ function CreateOrganizationDialog({
 export function OrganizationPage() {
   const user = useOutletContext<SessionUser>();
   const refreshUser = useRefreshUser();
+  const switchOrganization = useSwitchOrganization();
   const editable = canAdminister(user.role);
   const isOwner = user.role === 'OWNER';
   const [page, setPage] = useState(1);
@@ -272,6 +272,7 @@ export function OrganizationPage() {
   const [removal, setRemoval] = useState<Member | null>(null);
   const [roleChange, setRoleChange] = useState<{ member: Member; role: MembershipRole } | null>(null);
   const [notice, setNotice] = useState('');
+  const [created, setCreated] = useState<Organization | null>(null);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState('');
 
@@ -315,6 +316,19 @@ export function OrganizationPage() {
           </Button>
         )}
       </PageHeading>
+      {created && (
+        <Alert
+          severity="success"
+          onClose={() => setCreated(null)}
+          action={
+            <Button color="inherit" size="small" onClick={() => void switchOrganization(created.id)}>
+              Ouvrir
+            </Button>
+          }
+        >
+          Organisation « {created.name} » créée. Ouvrez-la pour la régler et y ajouter des membres.
+        </Alert>
+      )}
       {exportError && <Alert severity="error">{exportError}</Alert>}
       {!editable && (
         <Alert severity="info">
@@ -431,9 +445,11 @@ export function OrganizationPage() {
       )}
       {dialog === 'organization' && (
         <CreateOrganizationDialog
-          onCreated={() =>
-            setNotice('Organisation créée. Reconnectez-vous pour la choisir.')
-          }
+          onCreated={(organization) => {
+            setCreated(organization);
+            // Ajoute la nouvelle organisation au menu de choix ; un échec ici est sans gravité.
+            refreshUser().catch(() => undefined);
+          }}
           onClose={() => setDialog(null)}
         />
       )}

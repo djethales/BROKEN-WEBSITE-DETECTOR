@@ -74,6 +74,8 @@ model Organization {
   failureThreshold            Int                 @default(2)
   emailNotificationsEnabled   Boolean             @default(true)
   webhookNotificationsEnabled Boolean             @default(false)
+  /// L'adresse du propriétaire reçoit les courriels ; elle se désactive sans se supprimer.
+  adminEmailEnabled           Boolean             @default(true)
   createdAt                   DateTime            @default(now())
   updatedAt                   DateTime            @updatedAt
   memberships                 Membership[]
@@ -82,6 +84,20 @@ model Organization {
   manualRuns                  ManualRun[]
   webhookTokens               WebhookToken[]
   notificationCycles          NotificationCycle[]
+  notificationEmails          NotificationEmail[]
+}
+
+/// Destinataire supplémentaire des courriels d'incident. L'adresse du
+/// propriétaire n'est pas copiée ici : elle est lue sur son compte.
+model NotificationEmail {
+  id             String       @id @default(cuid())
+  organizationId String
+  email          String
+  isActive       Boolean      @default(true)
+  createdAt      DateTime     @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, email])
 }
 
 /// Jeton d'un programme externe. Seule son empreinte est enregistrée.

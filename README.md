@@ -733,10 +733,18 @@ Cette commande échoue si un propriétaire existe déjà ou si l’adresse est d
 utilisée. Le mot de passe n’est pas écrit dans le dépôt ni dans `.env`.
 
 Les routes d’authentification disponibles sont `POST /api/v1/auth/login`,
-`GET /api/v1/auth/me` et `POST /api/v1/auth/logout`. La session est placée dans
-un cookie `HttpOnly`. Configurez `CORS_ORIGINS` avec les origines exactes du
+`GET /api/v1/auth/me`, `GET /api/v1/auth/organizations`,
+`POST /api/v1/auth/switch-organization` et `POST /api/v1/auth/logout`. La session
+est placée dans un cookie `HttpOnly`. Configurez `CORS_ORIGINS` avec les origines exactes du
 frontend ; la valeur `*` désactive le CORS et ne convient pas à une interface
 hébergée sur une autre origine.
+
+Une personne membre de plusieurs organisations passe de l’une à l’autre sans se
+reconnecter, depuis le menu latéral. La session est alors rattachée à
+l’organisation choisie, avec le rôle que la personne y possède. Le propriétaire
+qui crée une organisation en devient propriétaire : il peut donc l’ouvrir, la
+régler et y ajouter des membres. Une organisation dont on n’est pas membre reste
+inaccessible.
 
 Le frontend (React + TypeScript + Vite avec MUI) réutilise ce cookie de session.
 Ses tests se lancent avec `npm --prefix frontend test`. Voir
@@ -764,6 +772,8 @@ Les endpoints actuellement disponibles sont :
 GET /health
 POST /api/v1/auth/login
 GET /api/v1/auth/me
+GET /api/v1/auth/organizations
+POST /api/v1/auth/switch-organization
 POST /api/v1/auth/logout
 GET /api/v1/dashboard
 GET|POST /api/v1/sites
@@ -786,6 +796,8 @@ GET /api/v1/default-rules
 GET /api/v1/rules/import/template
 POST /api/v1/rules/import
 GET|PATCH /api/v1/organization
+GET|POST /api/v1/organization/notification-emails
+PATCH|DELETE /api/v1/organization/notification-emails/:emailId
 GET|POST /api/v1/organization/webhook-tokens
 DELETE /api/v1/organization/webhook-tokens/:tokenId
 POST /api/v1/webhooks/notifications
@@ -886,11 +898,30 @@ du fichier ; si la cellule « Active » est vide, son état ne change pas.
 Un `OWNER` ou un `ADMIN` choisit les canaux dans la page « Organisation » : l’un,
 l’autre, les deux ou aucun.
 
-- **Courriel** (`emailNotificationsEnabled`, actif par défaut) : un message à
-  l’ouverture et à la fin de chaque incident.
+- **Courriel** (`emailNotificationsEnabled`, actif par défaut) : un seul message
+  groupé par organisation.
 - **Webhook** (`webhookNotificationsEnabled`, inactif par défaut) : un programme
   externe vient lire le résultat des cycles terminés. L’application n’appelle
   aucune adresse externe.
+
+Les courriels partent aux destinataires actifs de l’organisation :
+
+- l’adresse du propriétaire, première de la liste : elle peut être désactivée,
+  mais pas supprimée. `ADMIN_ALERT_EMAIL` ne la remplace que si l’organisation
+  n’a pas de propriétaire actif ;
+- jusqu’à 20 autres adresses, à désactiver ou à supprimer librement.
+
+Le courriel liste **tous** les sites en panne, avec sous chaque site ses liens qui
+ne fonctionnent pas, puis les sites rétablis. Il part quand une panne apparaît ou
+se termine, pas à chaque contrôle ; un lien de plus en panne sur un site déjà
+annoncé figure dans le courriel suivant. L’envoi se fait au passage du
+planificateur (`BATCH_INTERVAL_CRON`), une fois finis les contrôles de la même
+vague et les confirmations, avec une attente maximale de `CYCLE_STALE_MINUTES`.
+
+Les adresses d’alerte propres à un site (`alertEmails`) reçoivent à part un
+courriel limité à leurs sites, sauf si elles sont déjà dans la liste de
+l’organisation, même désactivées. Sans aucun destinataire, aucun courriel n’est
+envoyé. Un incident clos à la main n’est pas annoncé comme rétabli.
 
 Créez un jeton par programme (10 au maximum). Il n’est affiché qu’une fois : seule
 son empreinte est enregistrée. Le supprimer bloque aussitôt le programme.

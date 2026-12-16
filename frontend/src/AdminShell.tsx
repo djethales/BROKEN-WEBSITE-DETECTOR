@@ -19,7 +19,8 @@ import HistoryRoundedIcon from '@mui/icons-material/HistoryRounded';
 import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
 import RuleRoundedIcon from '@mui/icons-material/RuleRounded';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { ApiError, authApi, type SessionUser } from './api';
+import { ApiError, authApi, type SessionUser, type UserOrganization } from './api';
+import { OrganizationSwitcher } from './OrganizationSwitcher';
 import { roleLabel } from './presentation';
 
 const navigation = [
@@ -36,13 +37,25 @@ const RefreshUserContext = createContext<() => Promise<void>>(async () => undefi
 /** Relit la session, par exemple après un changement du nom de l'organisation. */
 export const useRefreshUser = () => useContext(RefreshUserContext);
 
+const SwitchOrganizationContext = createContext<(organizationId: string) => Promise<void>>(
+  async () => undefined,
+);
+
+/** Fait passer la session dans une autre organisation de l'utilisateur. */
+export const useSwitchOrganization = () => useContext(SwitchOrganizationContext);
+
+/** Le cookie est commun aux onglets : ils doivent tous suivre le changement. */
+const ORGANIZATION_CHANNEL = 'organization-switch';
+
 export function AdminShell() {
   const navigate = useNavigate();
   const location = useLocation();
   const [user, setUser] = useState<SessionUser | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
-  const [logoutError, setLogoutError] = useState('');
+  const [actionError, setActionError] = useState('');
+  const [organizations, setOrganizations] = useState<UserOrganization[]>([]);
+  const [switching, setSwitching] = useState(false);
   const [search, setSearch] = useState('');
 
   const loadSession = useCallback(async () => {
@@ -67,17 +80,71 @@ export function AdminShell() {
     void loadSession();
   }, [loadSession]);
 
-  const refreshUser = useCallback(async () => {
-    setUser(await authApi.currentUser());
+  // Sans cette liste, l'application reste utilisable : seul le menu de choix manque.
+  const loadOrganizations = useCallback(async () => {
+    try {
+      setOrganizations((await authApi.organizations()).data);
+    } catch {
+      // La prochaine actualisation de la session réessaiera.
+    }
   }, []);
 
+  const userId = user?.userId;
+  useEffect(() => {
+    if (userId) {
+      void loadOrganizations();
+    }
+  }, [userId, loadOrganizations]);
+
+  const refreshUser = useCallback(async () => {
+    const [current] = await Promise.all([authApi.currentUser(), loadOrganizations()]);
+    setUser(current);
+  }, [loadOrganizations]);
+
+  useEffect(() => {
+    const channel = new BroadcastChannel(ORGANIZATION_CHANNEL);
+    channel.onmessage = () => {
+      navigate('/dashboard');
+      void loadSession();
+    };
+    return () => channel.close();
+  }, [navigate, loadSession]);
+
+  const switchOrganization = useCallback(
+    async (organizationId: string) => {
+      setActionError('');
+      setSwitching(true);
+      try {
+        const next = await authApi.switchOrganization(organizationId);
+        // Les fiches ouvertes appartiennent à l'organisation quittée.
+        navigate('/dashboard');
+        setSearch('');
+        setUser(next);
+        const channel = new BroadcastChannel(ORGANIZATION_CHANNEL);
+        channel.postMessage(organizationId);
+        channel.close();
+      } catch (error: unknown) {
+        if (error instanceof ApiError && error.status === 401) {
+          navigate('/login', { replace: true });
+          return;
+        }
+        setActionError(
+          error instanceof Error ? error.message : 'Le changement d’organisation n’a pas abouti.',
+        );
+      } finally {
+        setSwitching(false);
+      }
+    },
+    [navigate],
+  );
+
   async function handleLogout() {
-    setLogoutError('');
+    setActionError('');
     try {
       await authApi.logout();
       navigate('/login', { replace: true });
     } catch (error: unknown) {
-      setLogoutError(
+      setActionError(
         error instanceof Error ? error.message : 'La déconnexion n’a pas abouti.',
       );
     }
@@ -152,15 +219,12 @@ export function AdminShell() {
           </Box>
 
           <Box className="sidebar-bottom">
-            <Box className="organization-card">
-              <Box className="organization-avatar">{user.organizationName.slice(0, 1).toUpperCase()}</Box>
-              <Box className="organization-copy">
-                <Typography variant="caption">ORGANISATION</Typography>
-                <Typography variant="body2" fontWeight={700} noWrap>
-                  {user.organizationName}
-                </Typography>
-              </Box>
-            </Box>
+            <OrganizationSwitcher
+              user={user}
+              organizations={organizations}
+              disabled={switching}
+              onSwitch={(organizationId) => void switchOrganization(organizationId)}
+            />
             <Button
               className="sidebar-logout"
               startIcon={<LogoutRoundedIcon />}
@@ -206,13 +270,16 @@ export function AdminShell() {
           </Box>
 
           <Box component="main" className="admin-content">
-            {logoutError && (
-              <Alert severity="error" onClose={() => setLogoutError('')}>
-                {logoutError}
+            {actionError && (
+              <Alert severity="error" onClose={() => setActionError('')}>
+                {actionError}
               </Alert>
             )}
             <RefreshUserContext.Provider value={refreshUser}>
-              <Outlet context={user} />
+              <SwitchOrganizationContext.Provider value={switchOrganization}>
+                {/* La clé recrée la page : aucune donnée de l'autre organisation ne reste. */}
+                <Outlet key={user.organizationId} context={user} />
+              </SwitchOrganizationContext.Provider>
             </RefreshUserContext.Provider>
           </Box>
         </Box>

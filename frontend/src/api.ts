@@ -5,6 +5,10 @@ export interface OrganizationOption {
 
 export type MembershipRole = 'OWNER' | 'ADMIN' | 'OPERATOR' | 'VIEWER';
 
+export interface UserOrganization extends OrganizationOption {
+  role: MembershipRole;
+}
+
 export interface SessionUser {
   userId: string;
   email: string;
@@ -203,6 +207,14 @@ export interface Organization {
   failureThreshold: number;
   emailNotificationsEnabled: boolean;
   webhookNotificationsEnabled: boolean;
+}
+
+export interface NotificationEmail {
+  id: string;
+  email: string;
+  isActive: boolean;
+  /** Adresse du propriétaire : elle se désactive mais ne se supprime pas. */
+  isAdmin: boolean;
 }
 
 export interface WebhookToken {
@@ -443,6 +455,9 @@ export const authApi = {
   resetPassword: (token: string, newPassword: string) =>
     request<{ message: string }>('/auth/reset-password', 'POST', { token, newPassword }),
   currentUser: () => request<SessionUser>('/auth/me', 'GET'),
+  organizations: () => request<{ data: UserOrganization[] }>('/auth/organizations', 'GET'),
+  switchOrganization: (organizationId: string) =>
+    request<SessionUser>('/auth/switch-organization', 'POST', { organizationId }),
   logout: () => request<{ ok: true }>('/auth/logout', 'POST', {}),
 };
 
@@ -548,6 +563,23 @@ export const organizationApi = {
   update: (input: Partial<OrganizationSettings>) => request<Organization>('/organization', 'PATCH', input),
   create: (input: { name: string; slug: string }) =>
     request<Organization>('/organizations', 'POST', input),
+};
+
+export const notificationEmailsApi = {
+  list: () => request<{ data: NotificationEmail[] }>('/organization/notification-emails', 'GET'),
+  add: (email: string) =>
+    request<NotificationEmail>('/organization/notification-emails', 'POST', { email }),
+  setActive: (id: string, isActive: boolean) =>
+    request<{ id: string; isActive: boolean }>(
+      `/organization/notification-emails/${encodeURIComponent(id)}`,
+      'PATCH',
+      { isActive },
+    ),
+  remove: (id: string) =>
+    request<{ deleted: true }>(
+      `/organization/notification-emails/${encodeURIComponent(id)}`,
+      'DELETE',
+    ),
 };
 
 export const webhookTokensApi = {

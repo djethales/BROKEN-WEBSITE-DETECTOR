@@ -97,14 +97,13 @@ function setup(input: {
     $transaction: jest.fn(async (fn: (client: typeof tx) => unknown) => fn(tx)),
   };
   const redis = { publish: jest.fn().mockResolvedValue(1) };
-  const notifyQueue = { add: jest.fn().mockResolvedValue({}) };
-  const service = new StateMachineService(prisma as never, redis as never, notifyQueue as never);
-  return { service, tx, notifyQueue };
+  const service = new StateMachineService(prisma as never, redis as never);
+  return { service, tx, redis };
 }
 
 describe('StateMachineService (incident unique par site)', () => {
   it('opens the site incident and notifies for the first broken page', async () => {
-    const { service, tx, notifyQueue } = setup({
+    const { service, tx, redis } = setup({
       verdict: 'BROKEN',
       page: page('home', 'HEALTHY'),
       siteState: 'HEALTHY',
@@ -124,15 +123,14 @@ describe('StateMachineService (incident unique par site)', () => {
     expect(tx.site.update).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ currentState: 'BROKEN' }) }),
     );
-    expect(notifyQueue.add).toHaveBeenCalledWith(
-      'notify',
-      { incidentId: 'incident-new', kind: 'open' },
-      expect.anything(),
+    expect(redis.publish).toHaveBeenLastCalledWith(
+      expect.any(String),
+      expect.stringContaining('incident-opened'),
     );
   });
 
   it('adds a second broken page to the open incident without notification', async () => {
-    const { service, tx, notifyQueue } = setup({
+    const { service, tx, redis } = setup({
       verdict: 'BROKEN',
       page: page('contact', 'HEALTHY'),
       siteState: 'BROKEN',
@@ -151,11 +149,11 @@ describe('StateMachineService (incident unique par site)', () => {
         where: { incidentId_siteUrlId: { incidentId: 'incident-1', siteUrlId: 'contact' } },
       }),
     );
-    expect(notifyQueue.add).not.toHaveBeenCalled();
+    expect(redis.publish).toHaveBeenCalledTimes(1);
   });
 
   it('keeps the incident open while another page is still broken', async () => {
-    const { service, tx, notifyQueue } = setup({
+    const { service, tx, redis } = setup({
       verdict: 'HEALTHY',
       page: page('contact', 'BROKEN'),
       siteState: 'BROKEN',
@@ -181,11 +179,11 @@ describe('StateMachineService (incident unique par site)', () => {
     expect(tx.incident.update).not.toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ resolvedAt: expect.any(Date) }) }),
     );
-    expect(notifyQueue.add).not.toHaveBeenCalled();
+    expect(redis.publish).toHaveBeenCalledTimes(1);
   });
 
   it('resolves the incident and notifies when the last broken page recovers', async () => {
-    const { service, tx, notifyQueue } = setup({
+    const { service, tx, redis } = setup({
       verdict: 'HEALTHY',
       page: page('home', 'BROKEN'),
       siteState: 'BROKEN',
@@ -205,10 +203,9 @@ describe('StateMachineService (incident unique par site)', () => {
     expect(tx.site.update).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ currentState: 'HEALTHY' }) }),
     );
-    expect(notifyQueue.add).toHaveBeenCalledWith(
-      'notify',
-      { incidentId: 'incident-1', kind: 'resolve' },
-      expect.anything(),
+    expect(redis.publish).toHaveBeenLastCalledWith(
+      expect.any(String),
+      expect.stringContaining('incident-resolved'),
     );
   });
 

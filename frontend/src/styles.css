@@ -381,6 +381,23 @@ body {
   border-top: 1px solid #edf0f5;
 }
 
+.organization-card.is-switchable {
+  width: 100%;
+  justify-content: flex-start;
+  border-radius: 10px;
+  text-align: left;
+}
+
+.organization-card.is-switchable:hover,
+.organization-card.is-switchable:focus-visible {
+  background: #f4f7fc;
+}
+
+.organization-chevron {
+  margin-left: auto;
+  color: #99a2b0;
+}
+
 .organization-avatar,
 .profile-avatar {
   width: 34px;
@@ -1533,8 +1550,15 @@ body {
   .admin-brand-copy,
   .nav-caption,
   .admin-nav-link span,
-  .organization-card {
+  .organization-card:not(.is-switchable),
+  .organization-card .organization-copy,
+  .organization-card .organization-chevron {
     display: none;
+  }
+
+  .organization-card.is-switchable {
+    justify-content: center;
+    padding: 6px 0;
   }
 
   .admin-nav {
@@ -1724,6 +1748,7 @@ body {
   }
 
   .row-actions {
+    flex-shrink: 1;
     justify-content: flex-start;
   }
 

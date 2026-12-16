@@ -467,7 +467,8 @@ export class ApiService {
     const updated = await this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
       const result = await tx.incident.updateMany({
         where: { id: incident.id, resolvedAt: null },
-        data: { resolvedAt: now },
+        // Clos à la main : pas de courriel « rétabli ».
+        data: { resolvedAt: now, notifiedResolvedAt: now },
       });
       if (result.count > 0) {
         // Les pages encore touchées sont closes avec l'incident.

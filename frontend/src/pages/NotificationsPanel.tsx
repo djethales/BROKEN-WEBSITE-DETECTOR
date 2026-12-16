@@ -13,8 +13,10 @@ import {
   Typography,
 } from '@mui/material';
 import {
+  notificationEmailsApi,
   organizationApi,
   webhookTokensApi,
+  type NotificationEmail,
   type Organization,
   type WebhookToken,
 } from '../api';
@@ -180,11 +182,131 @@ function WebhookTokens() {
   );
 }
 
+function NotificationEmails() {
+  const emails = useLoad('notification-emails', notificationEmailsApi.list);
+  const [address, setAddress] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [removal, setRemoval] = useState<NotificationEmail | null>(null);
+
+  async function save(action: () => Promise<unknown>) {
+    setSaving(true);
+    setError('');
+    try {
+      await action();
+      emails.reload();
+    } catch (saveError: unknown) {
+      setError(errorMessage(saveError));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function add(event: FormEvent) {
+    event.preventDefault();
+    void save(async () => {
+      await notificationEmailsApi.add(address.trim());
+      setAddress('');
+    });
+  }
+
+  return (
+    <>
+      <Box className="data-row">
+        <Box className="row-copy">
+          <strong>Destinataires des courriels</strong>
+          <small>
+            Ils reçoivent un seul courriel avec tous les sites en panne et leurs liens cassés. Les
+            adresses propres à un site reçoivent à part un courriel limité à ce site.
+          </small>
+        </Box>
+        <Box component="form" className="row-actions" onSubmit={add}>
+          <TextField
+            required
+            size="small"
+            type="email"
+            label="Adresse courriel"
+            value={address}
+            onChange={(event) => setAddress(event.target.value)}
+            slotProps={{ htmlInput: { maxLength: 320 } }}
+          />
+          <Button type="submit" className="filter-submit" disabled={saving || !address.trim()}>
+            Ajouter l’adresse
+          </Button>
+        </Box>
+      </Box>
+      {error && (
+        <Alert severity="error" className="inline-alert">
+          {error}
+        </Alert>
+      )}
+      <LoadState state={emails} label="Chargement des destinataires">
+        {({ data }) => (
+          <>
+            {data.map((item) => (
+              <Box className="data-row" key={item.id}>
+                <Box className="row-copy">
+                  <strong>{item.email}</strong>
+                  <small>
+                    {item.isAdmin && 'Administrateur · '}
+                    {item.isActive ? 'reçoit les courriels' : 'désactivée'}
+                  </small>
+                </Box>
+                <Box className="row-actions">
+                  <Switch
+                    checked={item.isActive}
+                    disabled={saving}
+                    slotProps={{ input: { 'aria-label': `Envoyer les courriels à ${item.email}` } }}
+                    onChange={(event) => {
+                      const isActive = event.target.checked;
+                      void save(() => notificationEmailsApi.setActive(item.id, isActive));
+                    }}
+                  />
+                  {!item.isAdmin && (
+                    <Button
+                      className="filter-submit"
+                      disabled={saving}
+                      aria-label={`Supprimer ${item.email}`}
+                      onClick={() => setRemoval(item)}
+                    >
+                      Supprimer
+                    </Button>
+                  )}
+                </Box>
+              </Box>
+            ))}
+            {!data.some((item) => item.isActive) && (
+              <Typography className="run-error">
+                Aucune adresse active : seuls les sites ayant leurs propres adresses enverront un
+                courriel.
+              </Typography>
+            )}
+          </>
+        )}
+      </LoadState>
+      {removal && (
+        <ConfirmDialog
+          title="Supprimer cette adresse ?"
+          confirmLabel="Supprimer"
+          danger
+          onConfirm={async () => {
+            await notificationEmailsApi.remove(removal.id);
+            emails.reload();
+          }}
+          onClose={() => setRemoval(null)}
+        >
+          {removal.email} ne recevra plus les courriels d’incident.
+        </ConfirmDialog>
+      )}
+    </>
+  );
+}
+
 const channels = [
   {
     key: 'emailNotificationsEnabled',
     label: 'Notifications par courriel',
-    help: 'Un message à l’ouverture et à la fin de chaque incident.',
+    help: 'Un seul message regroupe les sites en panne et ceux qui sont rétablis.',
   },
   {
     key: 'webhookNotificationsEnabled',
@@ -247,6 +369,7 @@ export function NotificationsPanel({
           Aucun canal actif : personne ne sera prévenu en cas de panne.
         </Typography>
       )}
+      {editable && organization.emailNotificationsEnabled && <NotificationEmails />}
       {editable && <WebhookTokens />}
     </Panel>
   );

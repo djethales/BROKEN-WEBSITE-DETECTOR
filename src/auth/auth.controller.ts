@@ -3,6 +3,7 @@ import {
   Controller,
   ForbiddenException,
   Get,
+  HttpCode,
   Post,
   Req,
   Res,
@@ -11,6 +12,7 @@ import {
 import {
   ApiBadRequestResponse,
   ApiBody,
+  ApiForbiddenResponse,
   ApiOkResponse,
   ApiOperation,
   ApiTags,
@@ -21,9 +23,14 @@ import { Inject } from '@nestjs/common';
 import { ENV, type Env } from '../config/env';
 import { CurrentUser } from './current-user.decorator';
 import { AuthGuard, SESSION_COOKIE_NAME } from './auth.guard';
-import { AuthService, type LoginResult } from './auth.service';
+import { AuthService, type LoginResult, type UserOrganization } from './auth.service';
 import type { AuthenticatedUser } from './auth.types';
-import { ForgotPasswordDto, LoginDto, ResetPasswordDto } from './auth.dto';
+import {
+  ForgotPasswordDto,
+  LoginDto,
+  ResetPasswordDto,
+  SwitchOrganizationDto,
+} from './auth.dto';
 import { Public } from './public.decorator';
 import { clientNetwork } from '../rate-limit/client-ip';
 import { RateLimit } from '../rate-limit/rate-limit.decorator';
@@ -131,6 +138,32 @@ export class AuthController {
   ): Omit<AuthenticatedUser, 'sessionId'> {
     const { sessionId: _sessionId, ...profile } = user;
     return profile;
+  }
+
+  @Get('organizations')
+  @ApiOperation({ summary: 'Lister les organisations accessibles à l’utilisateur connecté' })
+  @ApiOkResponse({ description: 'Organisations actives et rôle de l’utilisateur dans chacune.' })
+  async listOrganizations(
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<{ data: UserOrganization[] }> {
+    return { data: await this.auth.listOrganizations(user) };
+  }
+
+  @Post('switch-organization')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Changer l’organisation de la session',
+    description:
+      'Les requêtes suivantes portent sur l’organisation choisie, avec le rôle que l’utilisateur y possède.',
+  })
+  @ApiBody({ type: SwitchOrganizationDto })
+  @ApiOkResponse({ description: 'Profil de la session dans la nouvelle organisation.' })
+  @ApiForbiddenResponse({ description: 'L’utilisateur n’est pas membre de cette organisation.' })
+  switchOrganization(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() body: SwitchOrganizationDto,
+  ): Promise<LoginResultUser> {
+    return this.auth.switchOrganization(user, body.organizationId);
   }
 
   /**

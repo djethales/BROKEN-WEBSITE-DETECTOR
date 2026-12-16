@@ -2,6 +2,7 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import type { Queue } from 'bullmq';
 import { ENV, type Env } from '../config/env';
+import { IncidentDigestService } from '../notifications/incident-digest.service';
 import { PrismaService } from '../prisma/prisma.module';
 import {
   defaultJobOptions,
@@ -25,6 +26,7 @@ export class MonitoringScheduler implements OnModuleInit {
     @InjectQueue(QUEUE_BATCH) private readonly batchQueue: Queue,
     @InjectQueue(QUEUE_INSPECT) private readonly inspectQueue: Queue,
     private readonly cycles: NotificationCycleService,
+    private readonly digests: IncidentDigestService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -47,6 +49,7 @@ export class MonitoringScheduler implements OnModuleInit {
     await this.cycles.closeAbandoned((pageId, cycleId) =>
       isCyclePageQueued(this.inspectQueue, pageId, cycleId),
     );
+    await this.digests.sendPending();
     const now = new Date();
     const pages = await this.prisma.$queryRaw<DuePage[]>`
       WITH due_sites AS (

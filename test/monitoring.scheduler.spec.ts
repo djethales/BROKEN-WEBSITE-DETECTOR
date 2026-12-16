@@ -54,6 +54,7 @@ describe('MonitoringScheduler', () => {
       add: jest.fn().mockResolvedValue(undefined),
     };
     const closeAbandoned = jest.fn();
+    const sendPending = jest.fn();
     const scheduler = new MonitoringScheduler(
       { SYNC_INTERVAL_CRON: '0 * * * *', BATCH_INTERVAL_CRON: '* * * * *' } as never,
       { $queryRaw: queryRaw } as never,
@@ -61,6 +62,7 @@ describe('MonitoringScheduler', () => {
       {} as never,
       inspectQueue as never,
       { open: jest.fn().mockResolvedValue(new Map([['org-b', 'cycle-b']])), closeAbandoned } as never,
+      { sendPending } as never,
     );
 
     await expect(scheduler.enqueueDueSites()).resolves.toEqual({ queued: 3, skipped: 0 });
@@ -70,6 +72,7 @@ describe('MonitoringScheduler', () => {
     expect(String(queryRaw.mock.calls[0][0])).toContain('"maxSitesPerCycle"');
     expect(inspectQueue.add).toHaveBeenCalledTimes(3);
     expect(closeAbandoned).toHaveBeenCalledTimes(1);
+    expect(sendPending).toHaveBeenCalledTimes(1);
     expect(inspectQueue.add.mock.calls.map((call) => call[1].cycleId)).toEqual([
       undefined,
       undefined,

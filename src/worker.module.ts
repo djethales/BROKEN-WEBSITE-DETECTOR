@@ -6,6 +6,7 @@ import {
   NotificationProcessor,
   SyncSitesProcessor,
 } from './workers/processors';
+import { IncidentDigestService } from './notifications/incident-digest.service';
 import { MonitoringScheduler } from './workers/monitoring.scheduler';
 import { NotificationCycleService } from './workers/notification-cycles.service';
 import { SiteHistoryService } from './workers/site-history';
@@ -20,6 +21,7 @@ import { SiteHistoryService } from './workers/site-history';
     NotificationProcessor,
     SiteHistoryService,
     NotificationCycleService,
+    IncidentDigestService,
   ],
 })
 export class WorkerModule {}
