@@ -9,6 +9,7 @@ import { IncidentDetailPage, IncidentsPage } from './pages/IncidentsPage';
 import { OrganizationPage } from './pages/OrganizationPage';
 import { RulesPage } from './pages/RulesPage';
 import { RunsPage } from './pages/RunsPage';
+import { SettingsPage } from './pages/SettingsPage';
 import { SiteDetailPage } from './pages/SiteDetailPage';
 import { SitesPage } from './pages/SitesPage';
 
@@ -26,6 +27,7 @@ export default function App() {
       '/runs': 'Exécutions — Broken Website Detector',
       '/rules': 'Règles — Broken Website Detector',
       '/organization': 'Organisation — Broken Website Detector',
+      '/settings': 'Paramètres généraux — Broken Website Detector',
     };
     const section = `/${pathname.split('/')[1]}`;
     document.title = titles[pathname] ?? titles[section] ?? 'Broken Website Detector';
@@ -46,6 +48,7 @@ export default function App() {
         <Route path="/runs" element={<RunsPage />} />
         <Route path="/rules" element={<RulesPage />} />
         <Route path="/organization" element={<OrganizationPage />} />
+        <Route path="/settings" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/dashboard" replace />} />
       </Route>
     </Routes>

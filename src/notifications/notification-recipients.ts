@@ -1,4 +1,5 @@
 import { MembershipRole, type Prisma } from '@prisma/client';
+import { LEGACY_ORGANIZATION_ID } from '../tenancy/tenancy.constants';
 
 /** Données nécessaires pour connaître les destinataires d'une organisation. */
 export const recipientsSelect = {
@@ -29,6 +30,22 @@ export function activeRecipients(source: RecipientsSource, fallback: string): st
       ...source.notificationEmails.filter(({ isActive }) => isActive).map(({ email }) => email),
     ]),
   ];
+}
+
+/**
+ * Destinataires qui peuvent se voir entre eux. L'adresse du propriétaire n'est
+ * connue que dans l'organisation par défaut : ailleurs, il reçoit son courriel à part.
+ */
+export function recipientGroups(
+  source: RecipientsSource,
+  fallback: string,
+  organizationId: string,
+): string[][] {
+  const active = activeRecipients(source, fallback);
+  if (organizationId === LEGACY_ORGANIZATION_ID || !source.adminEmailEnabled) {
+    return [active];
+  }
+  return [active.slice(0, 1), active.slice(1)];
 }
 
 /** Adresses désactivées : elles ne reçoivent rien, même citées dans un site. */

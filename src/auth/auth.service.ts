@@ -11,10 +11,19 @@ import { MailService } from '../mail/mail.module';
 import { PrismaService } from '../prisma/prisma.module';
 import type { AuthenticatedUser } from './auth.types';
 import type { MembershipRole } from '@prisma/client';
+import { LEGACY_ORGANIZATION_ID } from '../tenancy/tenancy.constants';
 import { hashPassword, INVALID_PASSWORD_HASH, verifyPassword } from './password';
 
 function tokenDigest(token: string): string {
   return createHash('sha256').update(token).digest('hex');
+}
+
+function ownsPlatform(
+  memberships: Array<{ organizationId: string; role: MembershipRole }>,
+): boolean {
+  return memberships.some(
+    (item) => item.organizationId === LEGACY_ORGANIZATION_ID && item.role === 'OWNER',
+  );
 }
 
 const PASSWORD_RESET_TTL_MS = 60 * 60 * 1000;
@@ -95,6 +104,7 @@ export class AuthService {
         organizationId: membership.organizationId,
         organizationName: membership.organization.name,
         role: membership.role,
+        isPlatformOwner: ownsPlatform(memberships),
       },
     };
   }
@@ -104,7 +114,17 @@ export class AuthService {
       where: { tokenHash: tokenDigest(token) },
       include: {
         membership: {
-          include: { user: true, organization: true },
+          include: {
+            user: {
+              include: {
+                memberships: {
+                  where: { organizationId: LEGACY_ORGANIZATION_ID },
+                  select: { organizationId: true, role: true },
+                },
+              },
+            },
+            organization: true,
+          },
         },
       },
     });
@@ -124,6 +144,7 @@ export class AuthService {
       organizationId: session.membership.organizationId,
       organizationName: session.membership.organization.name,
       role: session.membership.role,
+      isPlatformOwner: ownsPlatform(session.membership.user.memberships),
       sessionId: session.id,
     };
   }
@@ -166,7 +187,19 @@ export class AuthService {
       organizationId: membership.organizationId,
       organizationName: membership.organization.name,
       role: membership.role,
+      isPlatformOwner: user.isPlatformOwner,
     };
+  }
+
+  /** Vérifie l'identité avant une suppression. Un refus ne ferme pas la session. */
+  async confirmPassword(user: AuthenticatedUser, password: string): Promise<void> {
+    const account = await this.prisma.user.findUnique({
+      where: { id: user.userId },
+      select: { passwordHash: true },
+    });
+    if (!(await verifyPassword(password, account?.passwordHash ?? INVALID_PASSWORD_HASH))) {
+      throw new ForbiddenException('Mot de passe incorrect.');
+    }
   }
 
   async logout(token: string | undefined): Promise<void> {

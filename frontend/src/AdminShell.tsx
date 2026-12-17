@@ -18,6 +18,7 @@ import WarningAmberRoundedIcon from '@mui/icons-material/WarningAmberRounded';
 import HistoryRoundedIcon from '@mui/icons-material/HistoryRounded';
 import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
 import RuleRoundedIcon from '@mui/icons-material/RuleRounded';
+import SettingsRoundedIcon from '@mui/icons-material/SettingsRounded';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { ApiError, authApi, type SessionUser, type UserOrganization } from './api';
 import { OrganizationSwitcher } from './OrganizationSwitcher';
@@ -31,6 +32,8 @@ const navigation = [
   { label: 'Règles', to: '/rules', icon: RuleRoundedIcon },
   { label: 'Organisation', to: '/organization', icon: GroupsRoundedIcon },
 ];
+
+const settingsLink = { label: 'Paramètres généraux', to: '/settings', icon: SettingsRoundedIcon };
 
 const RefreshUserContext = createContext<() => Promise<void>>(async () => undefined);
 
@@ -106,9 +109,10 @@ export function AdminShell() {
     channel.onmessage = () => {
       navigate('/dashboard');
       void loadSession();
+      void loadOrganizations();
     };
     return () => channel.close();
-  }, [navigate, loadSession]);
+  }, [navigate, loadSession, loadOrganizations]);
 
   const switchOrganization = useCallback(
     async (organizationId: string) => {
@@ -179,6 +183,7 @@ export function AdminShell() {
     );
   }
 
+  const links = user.isPlatformOwner ? [...navigation, settingsLink] : navigation;
   const initials = user.email.slice(0, 1).toUpperCase();
 
   return (
@@ -199,7 +204,7 @@ export function AdminShell() {
 
           <Typography className="nav-caption">ESPACE DE TRAVAIL</Typography>
           <Box component="nav" aria-label="Navigation principale" className="admin-nav">
-            {navigation.map(({ label, to, icon: Icon }) => {
+            {links.map(({ label, to, icon: Icon }) => {
               const isSelected =
                 location.pathname === to || location.pathname.startsWith(`${to}/`);
               return (

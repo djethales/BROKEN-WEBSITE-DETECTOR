@@ -9,6 +9,7 @@ import { Prisma } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/auth.types';
 import { ENV, type Env } from '../config/env';
 import { PrismaService } from '../prisma/prisma.module';
+import { canSeeOwnerEmail } from '../tenancy/owner-privacy';
 import { adminEmail, recipientsSelect } from './notification-recipients';
 
 const MAX_EMAILS = 20;
@@ -23,7 +24,17 @@ export class NotificationEmailsService {
     @Inject(ENV) private readonly env: Pick<Env, 'ADMIN_ALERT_EMAIL'>,
   ) {}
 
+  /** L'adresse du propriétaire vaut null pour qui ne doit pas la connaître. */
   async list(user: AuthenticatedUser) {
+    const data = await this.load(user);
+    return {
+      data: data.map((item) =>
+        item.isAdmin && !canSeeOwnerEmail(user) ? { ...item, email: null } : item,
+      ),
+    };
+  }
+
+  private async load(user: AuthenticatedUser) {
     const source = await this.prisma.organization.findUnique({
       where: { id: user.organizationId },
       select: recipientsSelect,
@@ -31,21 +42,19 @@ export class NotificationEmailsService {
     if (!source) {
       throw new NotFoundException('Organisation introuvable.');
     }
-    return {
-      data: [
-        {
-          id: ADMIN_EMAIL_ID,
-          email: adminEmail(source, this.env.ADMIN_ALERT_EMAIL),
-          isActive: source.adminEmailEnabled,
-          isAdmin: true,
-        },
-        ...source.notificationEmails.map((item) => ({ ...item, isAdmin: false })),
-      ],
-    };
+    return [
+      {
+        id: ADMIN_EMAIL_ID,
+        email: adminEmail(source, this.env.ADMIN_ALERT_EMAIL),
+        isActive: source.adminEmailEnabled,
+        isAdmin: true,
+      },
+      ...source.notificationEmails.map((item) => ({ ...item, isAdmin: false })),
+    ];
   }
 
   async add(user: AuthenticatedUser, email: string) {
-    const { data } = await this.list(user);
+    const data = await this.load(user);
     if (data.some((item) => item.email.toLowerCase() === email)) {
       throw new ConflictException('Cette adresse est déjà dans la liste.');
     }

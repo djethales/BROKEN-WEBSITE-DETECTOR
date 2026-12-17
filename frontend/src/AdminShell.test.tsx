@@ -14,6 +14,8 @@ let available: string[];
 let current: string;
 let refuseSwitch: boolean;
 let switches: unknown[];
+let deleted: unknown;
+let platformOwner = true;
 
 const session = () => ({
   userId: 'u1',
@@ -22,9 +24,11 @@ const session = () => ({
   organizationId: current,
   organizationName: names[current],
   role: 'OWNER',
+  isPlatformOwner: platformOwner,
 });
 const organization = (id: string) => ({
   id,
+  isDefault: id === 'o1',
   name: names[id],
   slug: id,
   maxUrlsPerSite: 10,
@@ -60,6 +64,11 @@ beforeEach(() => {
       }
       case 'GET /organization':
         return json(organization(current));
+      case 'POST /organization/delete':
+        deleted = JSON.parse(String(init.body));
+        available = available.filter((id) => id !== current);
+        current = 'o1';
+        return json({ organizationId: 'o1' });
       case 'POST /organizations':
         available = ['o1', 'o2'];
         return json(organization('o2'));
@@ -102,6 +111,22 @@ it('change d’organisation et revient au tableau de bord', async () => {
   expect(switches).toEqual([{ organizationId: 'o2' }]);
 });
 
+it('supprime l’organisation ouverte et revient dans celle par défaut', async () => {
+  current = 'o2';
+  const user = open();
+  await user.click(await screen.findByRole('button', { name: 'Supprimer l’organisation' }));
+  await user.type(screen.getByLabelText(/Votre mot de passe/), 'secret');
+  const buttons = screen.getAllByRole('button', { name: 'Supprimer l’organisation' });
+  await user.click(buttons.at(-1)!);
+  expect(await screen.findByText('Accueil')).toBeTruthy();
+  expect(deleted).toEqual({ organizationId: 'o2', password: 'secret' });
+  // Une seule organisation reste : le menu de choix disparaît.
+  await waitFor(() =>
+    expect(screen.queryByRole('button', { name: /Changer d’organisation/ })).toBeNull(),
+  );
+  expect(screen.getAllByText('Alpha').length).toBeGreaterThan(0);
+});
+
 it('reste dans l’organisation et explique un refus', async () => {
   refuseSwitch = true;
   const user = open();
@@ -122,6 +147,17 @@ it('ouvre l’organisation qui vient d’être créée', async () => {
   await user.click(await screen.findByRole('button', { name: 'Ouvrir' }));
   await waitFor(() => expect(switches).toEqual([{ organizationId: 'o2' }]));
   expect(await screen.findByText('Accueil')).toBeTruthy();
+});
+
+it('montre les paramètres généraux au seul propriétaire de l’application', async () => {
+  open();
+  expect(await screen.findByRole('link', { name: 'Paramètres généraux' })).toBeTruthy();
+  cleanup();
+  platformOwner = false;
+  open();
+  await screen.findByRole('link', { name: 'Organisation' });
+  expect(screen.queryByRole('link', { name: 'Paramètres généraux' })).toBeNull();
+  platformOwner = true;
 });
 
 it('suit un changement fait dans un autre onglet', async () => {

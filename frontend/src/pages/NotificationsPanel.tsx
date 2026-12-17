@@ -182,6 +182,8 @@ function WebhookTokens() {
   );
 }
 
+const nameOf = (item: NotificationEmail) => item.email ?? 'Propriétaire (adresse masquée)';
+
 function NotificationEmails() {
   const emails = useLoad('notification-emails', notificationEmailsApi.list);
   const [address, setAddress] = useState('');
@@ -246,7 +248,7 @@ function NotificationEmails() {
             {data.map((item) => (
               <Box className="data-row" key={item.id}>
                 <Box className="row-copy">
-                  <strong>{item.email}</strong>
+                  <strong>{nameOf(item)}</strong>
                   <small>
                     {item.isAdmin && 'Administrateur · '}
                     {item.isActive ? 'reçoit les courriels' : 'désactivée'}
@@ -256,7 +258,7 @@ function NotificationEmails() {
                   <Switch
                     checked={item.isActive}
                     disabled={saving}
-                    slotProps={{ input: { 'aria-label': `Envoyer les courriels à ${item.email}` } }}
+                    slotProps={{ input: { 'aria-label': `Envoyer les courriels à ${nameOf(item)}` } }}
                     onChange={(event) => {
                       const isActive = event.target.checked;
                       void save(() => notificationEmailsApi.setActive(item.id, isActive));
@@ -295,7 +297,7 @@ function NotificationEmails() {
           }}
           onClose={() => setRemoval(null)}
         >
-          {removal.email} ne recevra plus les courriels d’incident.
+          {nameOf(removal)} ne recevra plus les courriels d’incident.
         </ConfirmDialog>
       )}
     </>

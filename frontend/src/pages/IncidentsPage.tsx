@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { Alert, Box, Button, Snackbar, Stack } from '@mui/material';
 import { Link, useOutletContext, useParams } from 'react-router-dom';
 import { incidentsApi, type Incident, type IncidentType, type SessionUser } from '../api';
-import { canWrite, formatDateTime, incidentTypes, statusLabel } from '../presentation';
+import { ClearHistoryDialog } from '../deletion';
+import { canAdminister, canWrite, formatDateTime, incidentTypes, statusLabel } from '../presentation';
 import { StatusPill } from '../StatusPill';
 import {
   ConfirmDialog,
@@ -39,6 +40,9 @@ export function IncidentRow({ incident, showSite = true }: { incident: Incident;
 }
 
 export function IncidentsPage() {
+  const user = useOutletContext<SessionUser>();
+  const [clearing, setClearing] = useState(false);
+  const [notice, setNotice] = useState('');
   const [status, setStatus] = useState<'open' | 'resolved' | ''>('open');
   const [type, setType] = useState<IncidentType | ''>('');
   const [page, setPage] = useState(1);
@@ -52,6 +56,28 @@ export function IncidentsPage() {
         kicker="SURVEILLANCE"
         title="Incidents"
         subtitle="Pannes détectées sur les sites de votre organisation."
+      >
+        {canAdminister(user.role) && (
+          <Button className="filter-submit" onClick={() => setClearing(true)}>
+            Vider l’historique
+          </Button>
+        )}
+      </PageHeading>
+      {clearing && (
+        <ClearHistoryDialog
+          onDone={(message) => {
+            setNotice(message);
+            setPage(1);
+            incidents.reload();
+          }}
+          onClose={() => setClearing(false)}
+        />
+      )}
+      <Snackbar
+        open={Boolean(notice)}
+        autoHideDuration={4500}
+        onClose={() => setNotice('')}
+        message={notice}
       />
       <Box className="sites-toolbar panel-card">
         <Box className="site-filters">

@@ -16,6 +16,8 @@ export interface SessionUser {
   organizationId: string;
   organizationName: string;
   role: MembershipRole;
+  /** Propriétaire de l'organisation par défaut : accès aux paramètres généraux. */
+  isPlatformOwner: boolean;
 }
 
 export type SiteState =
@@ -198,6 +200,8 @@ export interface DefaultRule extends RuleConditions {
 
 export interface Organization {
   id: string;
+  /** L'organisation par défaut ne peut pas être supprimée. */
+  isDefault?: boolean;
   name: string;
   slug: string;
   maxUrlsPerSite: number;
@@ -211,10 +215,35 @@ export interface Organization {
 
 export interface NotificationEmail {
   id: string;
-  email: string;
+  /** null : adresse du propriétaire, masquée. */
+  email: string | null;
   isActive: boolean;
   /** Adresse du propriétaire : elle se désactive mais ne se supprime pas. */
   isAdmin: boolean;
+}
+
+export interface AppSetting {
+  key: string;
+  group: string;
+  label: string;
+  type: 'text' | 'email' | 'url' | 'number' | 'select' | 'secret';
+  help?: string;
+  options?: Array<{ value: string; label: string }>;
+  min?: number;
+  max?: number;
+  showWhen?: { key: string; values: string[] };
+  /** null pour un secret : sa valeur n'est jamais renvoyée. */
+  value: string | null;
+  defaultValue: string | null;
+  isSet: boolean;
+  /** Modifié dans l'interface, au lieu du fichier de configuration. */
+  isCustom: boolean;
+  isUnreadable: boolean;
+}
+
+export interface SettingsData {
+  secretsAvailable: boolean;
+  data: AppSetting[];
 }
 
 export interface WebhookToken {
@@ -232,7 +261,8 @@ export interface Member {
   id: string;
   role: MembershipRole;
   createdAt: string;
-  user: { id: string; email: string; isActive: boolean };
+  /** email vaut null pour un propriétaire dont l'adresse est masquée. */
+  user: { id: string; email: string | null; isActive: boolean };
 }
 
 export type ManualRunStatus = 'QUEUED' | 'RUNNING' | 'COMPLETED' | 'FAILED';
@@ -563,6 +593,33 @@ export const organizationApi = {
   update: (input: Partial<OrganizationSettings>) => request<Organization>('/organization', 'PATCH', input),
   create: (input: { name: string; slug: string }) =>
     request<Organization>('/organizations', 'POST', input),
+};
+
+/** Suppressions définitives. L'organisation affichée est vérifiée par l'API. */
+export const deletionApi = {
+  deleteSite: (siteId: string) =>
+    request<unknown>(`/sites/${encodeURIComponent(siteId)}/permanent`, 'DELETE'),
+  clearSiteHistory: (siteId: string) =>
+    request<unknown>(`/sites/${encodeURIComponent(siteId)}/history`, 'DELETE'),
+  clearSites: (organizationId: string) =>
+    request<unknown>('/organization/clear-sites', 'POST', { organizationId }),
+  clearHistory: (organizationId: string) =>
+    request<unknown>('/organization/clear-history', 'POST', { organizationId }),
+  resetOrganization: (organizationId: string, password: string) =>
+    request<unknown>('/organization/reset', 'POST', { organizationId, password }),
+  /** Renvoie l'organisation dans laquelle la session continue. */
+  deleteOrganization: (organizationId: string, password: string) =>
+    request<{ organizationId: string }>('/organization/delete', 'POST', {
+      organizationId,
+      password,
+    }),
+};
+
+export const settingsApi = {
+  get: () => request<SettingsData>('/settings', 'GET'),
+  update: (values: Record<string, string | null>) =>
+    request<SettingsData>('/settings', 'PATCH', { values }),
+  testMail: () => request<{ sentTo: string }>('/settings/test-mail', 'POST', {}),
 };
 
 export const notificationEmailsApi = {

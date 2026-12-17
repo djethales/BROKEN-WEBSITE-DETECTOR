@@ -32,13 +32,19 @@ const incident = (id: string, pages: unknown[], change: object = {}, alertEmails
 
 function setup(
   incidents: unknown[],
-  options: { organization?: object; waiting?: boolean; run?: boolean } = {},
+  options: {
+    organization?: object;
+    organizationId?: string;
+    provider?: 'smtp' | 'disabled';
+    waiting?: boolean;
+    run?: boolean;
+  } = {},
 ) {
   const addBulk = jest.fn();
   const updateMany = jest.fn();
   const prisma = {
     organization: {
-      findMany: jest.fn().mockResolvedValue([{ id: 'org-a' }]),
+      findMany: jest.fn().mockResolvedValue([{ id: options.organizationId ?? 'legacy-default' }]),
       findUnique: jest.fn().mockResolvedValue({
         name: 'Agence',
         adminEmailEnabled: true,
@@ -59,6 +65,7 @@ function setup(
       ADMIN_ALERT_EMAIL: 'secours@exemple.test',
       CYCLE_STALE_MINUTES: 15,
       DASHBOARD_BASE_URL: 'https://monitor.test',
+      MAIL_PROVIDER: options.provider ?? 'smtp',
     },
     prisma as never,
     { addBulk } as never,
@@ -129,6 +136,22 @@ Voir les incidents : https://monitor.test/incidents`,
     expect(client.text).toContain('https://a.test/');
     expect(client.text).not.toContain('b.test');
     expect(client.text).not.toContain('monitor.test');
+  });
+
+  it('writes to the owner separately outside the default organization', async () => {
+    const { mails } = setup([incident('a', [page('https://a.test/')])], { organizationId: 'org-b' });
+    expect((await mails()).map((mail) => mail.to)).toEqual([
+      ['chef@exemple.test'],
+      ['equipe@exemple.test'],
+    ]);
+  });
+
+  it('keeps the incidents to announce while the mail is not configured', async () => {
+    const { mails, updateMany } = setup([incident('a', [page('https://a.test/')])], {
+      provider: 'disabled',
+    });
+    expect(await mails()).toEqual([]);
+    expect(updateMany).not.toHaveBeenCalled();
   });
 
   it('waits for the checks in progress, but not longer than the limit', async () => {

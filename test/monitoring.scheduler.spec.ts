@@ -63,6 +63,7 @@ describe('MonitoringScheduler', () => {
       inspectQueue as never,
       { open: jest.fn().mockResolvedValue(new Map([['org-b', 'cycle-b']])), closeAbandoned } as never,
       { sendPending } as never,
+      {} as never,
     );
 
     await expect(scheduler.enqueueDueSites()).resolves.toEqual({ queued: 3, skipped: 0 });
@@ -78,5 +79,39 @@ describe('MonitoringScheduler', () => {
       undefined,
       'cycle-b',
     ]);
+  });
+
+  it('reschedules only when a frequency changes in the general settings', async () => {
+    const env = { SYNC_INTERVAL_CRON: '0 * * * *', BATCH_INTERVAL_CRON: '* * * * *' };
+    const queue = { upsertJobScheduler: jest.fn().mockResolvedValue(undefined) };
+    let changed: () => Promise<void> = async () => undefined;
+    const settings = {
+      refreshSafely: jest.fn(),
+      onChange: (listener: () => Promise<void>) => {
+        changed = listener;
+      },
+    };
+    const scheduler = new MonitoringScheduler(
+      env as never,
+      {} as never,
+      queue as never,
+      queue as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      settings as never,
+    );
+    await scheduler.onModuleInit();
+    expect(settings.refreshSafely).toHaveBeenCalledTimes(1);
+    expect(queue.upsertJobScheduler).toHaveBeenCalledTimes(2);
+    await changed();
+    expect(queue.upsertJobScheduler).toHaveBeenCalledTimes(2);
+    env.BATCH_INTERVAL_CRON = '*/5 * * * *';
+    await changed();
+    expect(queue.upsertJobScheduler).toHaveBeenLastCalledWith(
+      'due-sites',
+      expect.objectContaining({ pattern: '*/5 * * * *' }),
+      expect.anything(),
+    );
   });
 });

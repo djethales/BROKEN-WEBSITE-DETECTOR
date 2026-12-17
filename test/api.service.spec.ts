@@ -35,10 +35,38 @@ const user: AuthenticatedUser = {
   organizationId: 'org-a',
   organizationName: 'Organisation A',
   role: 'OWNER',
+  isPlatformOwner: false,
   sessionId: 'session-a',
 };
 
 describe('ApiService tenant boundaries', () => {
+  it('hides the owner address from admins, except in the default organization', async () => {
+    const rows = ['OWNER', 'ADMIN'].map((role) => ({
+      id: role,
+      role,
+      user: { id: role, email: `${role}@example.test`, isActive: true },
+    }));
+    const service = new ApiService(
+      {
+        membership: {
+          findMany: jest.fn().mockResolvedValue(rows),
+          count: jest.fn().mockResolvedValue(2),
+        },
+      } as unknown as PrismaService,
+      {} as Queue,
+    );
+    const emails = async (change: Partial<AuthenticatedUser>) =>
+      (
+        await service.listMembers({ ...user, ...change }, { page: 1, pageSize: 20, skip: 0 } as never)
+      ).data.map((member) => member.user.email);
+    const all = ['OWNER@example.test', 'ADMIN@example.test'];
+    await expect(emails({ role: 'ADMIN' })).resolves.toEqual([null, 'ADMIN@example.test']);
+    await expect(emails({ role: 'OWNER' })).resolves.toEqual(all);
+    await expect(
+      emails({ role: 'ADMIN', organizationId: 'legacy-default' }),
+    ).resolves.toEqual(all);
+  });
+
   it('exports only the current organization history as CSV', async () => {
     const findMany = jest.fn().mockResolvedValue([
       {

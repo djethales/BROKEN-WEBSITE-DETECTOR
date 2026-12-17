@@ -22,9 +22,44 @@ import {
   type Organization,
   type SessionUser,
 } from '../api';
+import {
+  ClearHistoryDialog,
+  ClearSitesDialog,
+  DeleteOrganizationDialog,
+  ResetOrganizationDialog,
+} from '../deletion';
 import { canAdminister, formatDateTime, roleLabel } from '../presentation';
 import { ConfirmDialog, errorMessage, LoadState, PageHeading, PaginationBar, Panel, plural, useLoad } from '../ui';
 import { NotificationsPanel } from './NotificationsPanel';
+
+type Deletion = 'sites' | 'history' | 'reset' | 'organization';
+
+const deletions: Array<{ key: Deletion; title: string; detail: string; action: string }> = [
+  {
+    key: 'history',
+    title: 'Vider l’historique',
+    detail: 'Supprime les contrôles, les incidents et les exécutions terminées. Les sites restent.',
+    action: 'Vider',
+  },
+  {
+    key: 'sites',
+    title: 'Vider la liste des sites',
+    detail: 'Supprime tous les sites et leur historique.',
+    action: 'Vider',
+  },
+  {
+    key: 'reset',
+    title: 'Réinitialiser l’organisation',
+    detail: 'Supprime toutes les données et garde les membres. Votre mot de passe est demandé.',
+    action: 'Réinitialiser',
+  },
+  {
+    key: 'organization',
+    title: 'Supprimer l’organisation',
+    detail: 'Supprime les données et les comptes liés. Votre mot de passe est demandé.',
+    action: 'Supprimer',
+  },
+];
 
 const assignableRoles: MembershipRole[] = ['ADMIN', 'OPERATOR', 'VIEWER'];
 
@@ -266,11 +301,13 @@ export function OrganizationPage() {
   const editable = canAdminister(user.role);
   const isOwner = user.role === 'OWNER';
   const [page, setPage] = useState(1);
-  const organization = useLoad('organization', organizationApi.get);
+  const [dataVersion, setDataVersion] = useState(0);
+  const organization = useLoad(`organization|${dataVersion}`, organizationApi.get);
   const members = useLoad(String(page), () => membersApi.list({ page, pageSize: 20 }));
   const [dialog, setDialog] = useState<'member' | 'organization' | null>(null);
   const [removal, setRemoval] = useState<Member | null>(null);
   const [roleChange, setRoleChange] = useState<{ member: Member; role: MembershipRole } | null>(null);
+  const [deletion, setDeletion] = useState<Deletion | null>(null);
   const [notice, setNotice] = useState('');
   const [created, setCreated] = useState<Organization | null>(null);
   const [exporting, setExporting] = useState(false);
@@ -385,7 +422,7 @@ export function OrganizationPage() {
                   <Box className="data-row" key={member.id}>
                     <Box className="row-copy">
                       <strong>
-                        {member.user.email}
+                        {member.user.email ?? 'Propriétaire (adresse masquée)'}
                         {isSelf && ' (vous)'}
                       </strong>
                       <small>
@@ -433,6 +470,55 @@ export function OrganizationPage() {
           )}
         </LoadState>
       </Panel>
+
+      {editable && organization.data && (
+        <Panel title="Zone sensible" subtitle="Ces suppressions sont définitives.">
+          {deletions
+            .filter(
+              ({ key }) =>
+                key !== 'organization' ||
+                (isOwner && user.isPlatformOwner && organization.data?.isDefault === false),
+            )
+            .map(({ key, title, detail, action }) => (
+              <Box className="data-row" key={key}>
+                <Box className="row-copy">
+                  <strong>{title}</strong>
+                  <small>{detail}</small>
+                </Box>
+                <Box className="row-actions">
+                  <Button
+                    color="error"
+                    variant="outlined"
+                    aria-label={title}
+                    onClick={() => setDeletion(key)}
+                  >
+                    {action}
+                  </Button>
+                </Box>
+              </Box>
+            ))}
+        </Panel>
+      )}
+
+      {deletion === 'history' && (
+        <ClearHistoryDialog onDone={setNotice} onClose={() => setDeletion(null)} />
+      )}
+      {deletion === 'sites' && (
+        <ClearSitesDialog onDone={setNotice} onClose={() => setDeletion(null)} />
+      )}
+      {deletion === 'reset' && (
+        <ResetOrganizationDialog
+          onDone={(message) => {
+            setNotice(message);
+            // Recharge aussi les formulaires, qui gardent sinon les anciens réglages.
+            setDataVersion((version) => version + 1);
+          }}
+          onClose={() => setDeletion(null)}
+        />
+      )}
+      {deletion === 'organization' && (
+        <DeleteOrganizationDialog onClose={() => setDeletion(null)} />
+      )}
 
       {dialog === 'member' && (
         <AddMemberDialog

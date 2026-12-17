@@ -8,6 +8,8 @@ export interface AuthenticatedUser {
   organizationId: string;
   organizationName: string;
   role: MembershipRole;
+  /** Propriétaire de l'organisation par défaut : accès aux paramètres généraux. */
+  isPlatformOwner: boolean;
   sessionId: string;
 }
 

@@ -78,19 +78,18 @@ export function digestMail(to: string[], digest: Digest, incidentsUrl?: string):
 }
 
 /**
- * Un courriel pour la liste de l'organisation, avec tous les sites. Chaque
+ * Un courriel complet par groupe de destinataires de l'organisation. Chaque
  * adresse propre à des sites reçoit à part un courriel limité à ces sites : un
  * client ne voit ni les autres sites, ni les autres destinataires.
  */
 export function digestMails(
   digest: Digest,
-  recipients: { active: string[]; disabled: string[] },
+  recipients: { groups: string[][]; disabled: string[] },
   incidentsUrl: string,
 ): OutboundMail[] {
-  const mails = recipients.active.length
-    ? [digestMail(recipients.active, digest, incidentsUrl)]
-    : [];
-  const known = new Set([...recipients.active, ...recipients.disabled].map((e) => e.toLowerCase()));
+  const groups = recipients.groups.filter((group) => group.length > 0);
+  const mails = groups.map((group) => digestMail(group, digest, incidentsUrl));
+  const known = new Set([...groups.flat(), ...recipients.disabled].map((e) => e.toLowerCase()));
   const siteEmails = new Set(
     [...digest.broken, ...digest.recovered]
       .flatMap((site) => site.alertEmails)

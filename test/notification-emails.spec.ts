@@ -15,7 +15,7 @@ import type { AuthenticatedUser } from '../src/auth/auth.types';
 import { AddNotificationEmailDto } from '../src/notifications/notification-emails.dto';
 import { NotificationEmailsService } from '../src/notifications/notification-emails.service';
 
-const user = { organizationId: 'org-a' } as AuthenticatedUser;
+const user = { organizationId: 'org-a', role: 'OWNER' } as AuthenticatedUser;
 
 function setup(extra: Array<{ id: string; email: string; isActive: boolean }> = []) {
   const prisma = {
@@ -48,6 +48,14 @@ describe('NotificationEmailsService', () => {
         { id: 'e1', email: 'equipe@exemple.test', isActive: false, isAdmin: false },
       ],
     });
+  });
+
+  it('hides the owner address from admins outside the default organization', async () => {
+    const { service } = setup();
+    const email = async (organizationId: string) =>
+      (await service.list({ organizationId, role: 'ADMIN' } as AuthenticatedUser)).data[0].email;
+    await expect(email('org-a')).resolves.toBeNull();
+    await expect(email('legacy-default')).resolves.toBe('chef@exemple.test');
   });
 
   it('disables the owner address but never deletes it', async () => {

@@ -13,6 +13,8 @@ import { StateMachineService } from './orchestrator/state-machine.service';
 import { HealthController } from './health.controller';
 import { AuthModule } from './auth/auth.module';
 import { ApiModule } from './api/api.module';
+import { DeletionModule } from './deletion/deletion.module';
+import { SettingsModule } from './settings/settings.module';
 
 @Module({
   imports: [
@@ -21,8 +23,10 @@ import { ApiModule } from './api/api.module';
     RedisModule,
     QueueModule,
     MailModule,
+    SettingsModule,
     AuthModule,
     ApiModule,
+    DeletionModule,
   ],
   controllers: [HealthController, DefaultRulesController],
   providers: [

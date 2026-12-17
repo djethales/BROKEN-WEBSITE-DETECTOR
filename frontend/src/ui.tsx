@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
   Alert,
   Box,
@@ -13,6 +13,7 @@ import {
   MenuItem,
   Select,
   Stack,
+  TextField,
   Typography,
 } from '@mui/material';
 import type { Pagination } from './api';
@@ -237,6 +238,7 @@ export function ConfirmDialog({
   title,
   confirmLabel,
   danger,
+  askPassword,
   children,
   onConfirm,
   onClose,
@@ -244,18 +246,22 @@ export function ConfirmDialog({
   title: string;
   confirmLabel: string;
   danger?: boolean;
+  /** Demande le mot de passe et le transmet à `onConfirm`. */
+  askPassword?: boolean;
   children: ReactNode;
-  onConfirm: () => Promise<void>;
+  onConfirm: (password: string) => Promise<void>;
   onClose: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [password, setPassword] = useState('');
 
-  async function confirm() {
+  async function confirm(event: FormEvent) {
+    event.preventDefault();
     setBusy(true);
     setError('');
     try {
-      await onConfirm();
+      await onConfirm(password);
       onClose();
     } catch (confirmError: unknown) {
       setError(errorMessage(confirmError));
@@ -265,26 +271,40 @@ export function ConfirmDialog({
 
   return (
     <Dialog open onClose={busy ? undefined : onClose} fullWidth maxWidth="xs">
-      <DialogTitle>{title}</DialogTitle>
-      <DialogContent>
-        <Stack spacing={1.5}>
-          <Typography component="div">{children}</Typography>
-          {error && <Alert severity="error">{error}</Alert>}
-        </Stack>
-      </DialogContent>
-      <DialogActions className="dialog-actions">
-        <Button className="cancel-action" disabled={busy} onClick={onClose}>
-          Annuler
-        </Button>
-        <Button
-          variant="contained"
-          color={danger ? 'error' : 'primary'}
-          disabled={busy}
-          onClick={() => void confirm()}
-        >
-          {busy ? 'Envoi…' : confirmLabel}
-        </Button>
-      </DialogActions>
+      <Box component="form" onSubmit={(event: FormEvent) => void confirm(event)}>
+        <DialogTitle>{title}</DialogTitle>
+        <DialogContent>
+          <Stack spacing={1.5}>
+            <Typography component="div">{children}</Typography>
+            {askPassword && (
+              <TextField
+                autoFocus
+                required
+                fullWidth
+                type="password"
+                label="Votre mot de passe"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                slotProps={{ htmlInput: { maxLength: 128, autoComplete: 'current-password' } }}
+              />
+            )}
+            {error && <Alert severity="error">{error}</Alert>}
+          </Stack>
+        </DialogContent>
+        <DialogActions className="dialog-actions">
+          <Button className="cancel-action" disabled={busy} onClick={onClose}>
+            Annuler
+          </Button>
+          <Button
+            type="submit"
+            variant="contained"
+            color={danger ? 'error' : 'primary'}
+            disabled={busy || (askPassword && !password)}
+          >
+            {busy ? 'Envoi…' : confirmLabel}
+          </Button>
+        </DialogActions>
+      </Box>
     </Dialog>
   );
 }

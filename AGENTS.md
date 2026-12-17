@@ -10,13 +10,18 @@ the only client-facing data boundary; PostgreSQL is accessed through Prisma.
 - `src/workers/`, `src/queues/`: BullMQ scheduling and processing.
 - `src/orchestrator/`: site/incident state transitions.
 - `src/rules/`: default rules (file), organization rules (database), merge and evaluation.
+- `src/settings/`: general settings stored in the database; they update the
+  injected `ENV` object in place in the API and the worker.
 - `src/webhooks/`: webhook tokens and finished notification cycles (read by external programs).
+- `src/deletion/`: permanent deletions (sites, histories, organization).
 - `prisma/`: schema and ordered PostgreSQL migrations.
 - `test/`: Jest tests.
 
 ## Commands
 - `npm test` — all Jest suites.
 - `npm --prefix frontend test` — frontend tests (Vitest, Testing Library).
+- `TEST_DATABASE_URL=… node --test test/integration/deletion-database.integration.cjs`
+  — deletions on an empty, migrated PostgreSQL database; skipped without it.
 - `npm run build` — TypeScript build.
 - `npm run prisma:generate` — generate Prisma Client.
 - `npm run prisma:migrate` — apply committed migrations.
@@ -25,9 +30,15 @@ the only client-facing data boundary; PostgreSQL is accessed through Prisma.
 ## Invariants
 - Scope every authenticated data query by `user.organizationId`; never trust
   tenant IDs from request bodies or query parameters.
-- Sites are deactivated, not hard-deleted. Checks are immutable history;
-  incidents change only through explicit lifecycle actions.
+- Sites are deactivated by default and checks are immutable; incidents change only
+  through explicit lifecycle actions. Permanent deletion exists only in
+  `src/deletion/` (ADMIN/OWNER, in one transaction locking the organization).
+  Deleted source sites are kept in `DeletedSite` so that the sync skips them.
+- The default organization can never be deleted.
 - Manual inspections must be queued in BullMQ; do not run Playwright in the API.
+- General settings are restricted to the owner of the default organization.
+  Never return a secret; outside that organization, hide the owner email from
+  other members.
 - Validate all request input with DTOs and the global `ValidationPipe`.
 - Keep API and worker as separate processes. Do not have a browser access
   PostgreSQL or Redis directly.

@@ -195,6 +195,7 @@ describe('InspectionProcessor', () => {
       {} as never,
       {} as never,
       { completePage } as never,
+      {} as never,
     );
     const job = {
       name: 'inspect-url',

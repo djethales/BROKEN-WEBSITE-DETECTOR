@@ -10,6 +10,8 @@ import {
 } from '@nestjs/common';
 import { MembershipRole, Prisma, SiteState } from '@prisma/client';
 import type { Queue } from 'bullmq';
+import { canSeeOwnerEmail } from '../tenancy/owner-privacy';
+import { LEGACY_ORGANIZATION_ID } from '../tenancy/tenancy.constants';
 import { PrismaService } from '../prisma/prisma.module';
 import { AuthenticatedUser } from '../auth/auth.types';
 import { hashPassword } from '../auth/password';
@@ -592,7 +594,7 @@ export class ApiService {
     if (!organization) {
       throw new NotFoundException('Organisation introuvable.');
     }
-    return organization;
+    return { ...organization, isDefault: organization.id === LEGACY_ORGANIZATION_ID };
   }
 
   async createOrganization(user: AuthenticatedUser, dto: CreateOrganizationDto) {
@@ -650,7 +652,14 @@ export class ApiService {
       }),
       this.prisma.membership.count({ where }),
     ]);
-    return this.page(data, total, query);
+    const visible = canSeeOwnerEmail(user)
+      ? data
+      : data.map((member) =>
+          member.role === MembershipRole.OWNER
+            ? { ...member, user: { ...member.user, email: null } }
+            : member,
+        );
+    return this.page(visible, total, query);
   }
 
   async addMember(user: AuthenticatedUser, dto: AddMemberDto) {

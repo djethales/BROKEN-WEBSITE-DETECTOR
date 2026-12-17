@@ -68,6 +68,7 @@ describe('AuthService', () => {
       organizationId: 'org-a',
       organizationName: 'Organisation A',
       role: MembershipRole.OWNER,
+      isPlatformOwner: true,
       sessionId: 'session-1',
     };
     const findFirst = jest.fn().mockResolvedValue({
@@ -90,6 +91,7 @@ describe('AuthService', () => {
       organizationId: 'org-b',
       organizationName: 'Organisation B',
       role: MembershipRole.ADMIN,
+      isPlatformOwner: true,
     });
     expect(findFirst).toHaveBeenCalledWith(
       expect.objectContaining({

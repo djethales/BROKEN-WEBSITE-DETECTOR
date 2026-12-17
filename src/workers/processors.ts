@@ -1,5 +1,5 @@
 import { InjectQueue, Processor, WorkerHost } from '@nestjs/bullmq';
-import { Inject, Logger } from '@nestjs/common';
+import { Inject, Logger, type OnApplicationBootstrap } from '@nestjs/common';
 import { toJson } from '../common/json';
 import { ENV, type Env, getEnv } from '../config/env';
 import { CollectorService } from '../agents/collector/collector.service';
@@ -9,6 +9,7 @@ import { PrismaService } from '../prisma/prisma.module';
 import { StateMachineService } from '../orchestrator/state-machine.service';
 import { evaluateCheck, mergeAnalyses } from '../rules/evaluate';
 import { RulesService } from '../rules/rules.service';
+import { AppSettingsService } from '../settings/app-settings.service';
 import {
   defaultJobOptions,
   QUEUE_BATCH,
@@ -69,7 +70,7 @@ export class DueSitesProcessor extends WorkerHost {
 }
 
 @Processor(QUEUE_INSPECT, { concurrency: getEnv().INSPECT_CONCURRENCY })
-export class InspectionProcessor extends WorkerHost {
+export class InspectionProcessor extends WorkerHost implements OnApplicationBootstrap {
   private readonly logger = new Logger(InspectionProcessor.name);
 
   constructor(
@@ -80,8 +81,17 @@ export class InspectionProcessor extends WorkerHost {
     private readonly stateMachine: StateMachineService,
     private readonly siteHistory: SiteHistoryService,
     private readonly cycles: NotificationCycleService,
+    private readonly settings: AppSettingsService,
   ) {
     super();
+  }
+
+  onApplicationBootstrap(): void {
+    const apply = () => {
+      this.worker.concurrency = this.env.INSPECT_CONCURRENCY;
+    };
+    apply();
+    this.settings.onChange(apply);
   }
 
   async process(job: Job<InspectJobData>): Promise<{ checkId?: string; skipped?: boolean }> {

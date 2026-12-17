@@ -49,6 +49,7 @@ développement, le fournisseur `console` affiche le lien dans les logs de l’AP
 Le collecteur appelle `SITES_ENDPOINT_URL` et lit la liste JSON selon
 `SITES_FIELD_MAP`. Chaque site est créé ou mis à jour avec son identifiant
 externe. Un site absent du dernier retour est désactivé, mais jamais supprimé.
+Un site supprimé par un administrateur n'est pas recréé par la synchronisation.
 
 Un site peut avoir plusieurs pages : `url` est la page principale et le champ
 facultatif `urls` liste les pages supplémentaires, sous forme de chaînes ou
@@ -380,9 +381,8 @@ DATABASE_URL=postgresql://monitor:<secret-1>@postgres:5432/monitor?schema=public
 MONITOR_TOKEN=<secret-2>
 SITES_ENDPOINT_URL=https://votre-endpoint/sites.json
 SITES_ENDPOINT_TOKEN=<jeton-de-votre-endpoint-si-necessaire>
-MAIL_PROVIDER=resend
-MAIL_API_KEY=<cle-du-fournisseur>
-MAIL_FROM=monitor@exemple.fr
+SETTINGS_SECRET=<secret-3>
+MAIL_PROVIDER=disabled
 ADMIN_ALERT_EMAIL=admin@exemple.fr
 ```
 
@@ -395,7 +395,12 @@ chmod 600 .env
 - `POSTGRES_PASSWORD` et le mot de passe de `DATABASE_URL` doivent être
   identiques. `POSTGRES_PASSWORD` ne s’applique qu’à la création de la base : sur
   une base existante, changer d’abord le mot de passe avec `ALTER USER`.
-- `MAIL_PROVIDER` vaut `resend` ou `brevo`. Avec `console`, l’application refuse
+- `SETTINGS_SECRET` chiffre les mots de passe et jetons enregistrés dans
+  l’interface. Le conserver avec les sauvegardes : s’il change, ces secrets
+  doivent être saisis de nouveau.
+- `MAIL_PROVIDER=disabled` permet de démarrer, puis de régler l’envoi dans
+  « Paramètres généraux ». On peut aussi le régler ici avec `smtp`, `resend` ou
+  `brevo` (voir `.env.example`). Avec `console`, l’application refuse
   de démarrer en production. Configurer SPF et DKIM pour le domaine d’envoi,
   sinon les courriels risquent d’arriver en indésirables.
 - `NODE_ENV=production` réserve le cookie de session au HTTPS : sans HTTPS, la
@@ -431,6 +436,7 @@ services:
     <<: *production
     environment:
       NODE_ENV: production
+      DASHBOARD_BASE_URL: https://monitor.exemple.fr
   frontend:
     <<: *production
     build: !reset null
@@ -456,6 +462,8 @@ services:
   frontend, sans `/` final. Sinon, la connexion est refusée et les liens de
   réinitialisation sont faux. `CORS_ORIGINS` se règle ici et non dans `.env`,
   car `docker-compose.yml` lui donne déjà une valeur.
+- `DASHBOARD_BASE_URL` est aussi nécessaire au worker : il prépare les courriels
+  d’incident, qui contiennent un lien vers l’application.
 - `logging` évite que les journaux remplissent le disque.
 
 ### 4. Créer `nginx.prod.conf`
@@ -595,7 +603,13 @@ et `OWNER` seulement pour administrer.
       `3000`, `5173`, `5432` et `6379` sont fermés.
 - [ ] La connexion fonctionne et le cookie `monitor_session` est marqué
       `Secure` et `HttpOnly` dans le navigateur.
+- [ ] Dans « Paramètres généraux », l’envoi des courriels est réglé et « Envoyer un
+      essai » réussit.
 - [ ] Le courriel de réinitialisation arrive et son lien ouvre le bon domaine.
+- [ ] Les destinataires de « Organisation → Notifications » sont corrects, dans
+      chaque organisation.
+- [ ] Un site de test en panne déclenche un seul courriel groupé ; il arrive aux
+      destinataires actifs et son lien ouvre le bon domaine.
 - [ ] Six connexions ratées avec la même adresse courriel donnent un `429`,
       et un autre réseau peut toujours se connecter.
 - [ ] Un compte `VIEWER` ne peut rien modifier.
@@ -646,6 +660,46 @@ En cas de problème, revenir au code précédent ne suffit pas toujours : les
 migrations ne s’annulent pas automatiquement. Il peut falloir restaurer la
 sauvegarde. Mettre aussi à jour régulièrement le système et les images Docker.
 
+#### Passage au courriel groupé (migration `0009_notification_emails`)
+
+À faire une seule fois, sur une installation antérieure à cette migration :
+
+1. **Avant la mise à jour**, sauvegarder la base (étape 9) et ajouter
+   `DASHBOARD_BASE_URL` au service `worker` de `docker-compose.prod.yml`
+   (étape 3). Sinon, le lien des courriels pointe vers `http://localhost:5173`.
+2. **Mettre à jour l’API, le worker et le frontend ensemble.** La migration
+   s’applique au démarrage et ne modifie aucune donnée existante. Sans Docker,
+   lancer `npm run prisma:migrate` avant de redémarrer l’API et le worker.
+3. **Vérifier les destinataires de chaque organisation** dans « Organisation →
+   Notifications ». Par défaut, les alertes vont maintenant au propriétaire et
+   non plus à `ADMIN_ALERT_EMAIL`, qui ne sert que sans propriétaire actif. Si
+   cette adresse doit continuer à les recevoir, l’ajouter à la liste.
+4. **Prévenir les destinataires** : un seul courriel par organisation remplace
+   les courriels par site. Les adresses propres à un site reçoivent toujours un
+   courriel, limité à leurs sites.
+5. **Provoquer une panne sur un site de test** et vérifier que le courriel arrive
+   réellement.
+
+#### Paramètres généraux (migration `0010_app_settings`)
+
+Ajouter `SETTINGS_SECRET` à `.env` (`openssl rand -hex 32`) **avant** la mise à
+jour, puis recréer l’API et le worker avec `docker compose up -d`. Sans lui,
+l’application démarre, mais les mots de passe et jetons ne peuvent pas être
+enregistrés dans l’interface. Les valeurs actuelles de `.env` restent utilisées
+tant qu’elles ne sont pas modifiées dans l’interface.
+
+Si `MONITOR_TOKEN` a été partagé ou affiché, le remplacer dans « Paramètres
+généraux », ou dans `.env` s’il n’a pas été modifié dans l’interface, puis
+recréer l’API et le worker avec `docker compose up -d`. Ce jeton est envoyé aux
+sites surveillés dans l’en-tête `x-monitor-token` : mettre à jour en même temps
+ceux qui l’utilisent pour autoriser le robot.
+
+#### Suppressions définitives (migration `0011_data_deletion`)
+
+Aucun réglage à ajouter. Sauvegarder la base (étape 9) avant la mise à jour, et
+mettre à jour l’API et le worker ensemble : un ancien worker recréerait les sites
+supprimés. Sans sauvegarde récente, une suppression est irréversible.
+
 ### 11. Surveiller
 
 - Surveiller depuis un autre serveur que `https://monitor.exemple.fr` répond et
@@ -667,7 +721,8 @@ Ces points ne sont pas gérés par l’application aujourd’hui :
   `sudo iptables -I DOCKER-USER -d 169.254.169.254 -j DROP` (règle à rendre
   persistante au redémarrage).
 - **Historique :** `CHECK_RETENTION_DAYS` existe mais aucune purge n’est
-  effectuée. La base grossit avec le temps : surveiller l’espace disque.
+  effectuée automatiquement. La base grossit avec le temps : surveiller l’espace
+  disque et vider l’historique si besoin.
 - **Conteneurs :** l’API et le worker s’exécutent en `root` dans leur conteneur.
   Ne pas leur donner accès au socket Docker ni à des dossiers sensibles.
 - **Connexion :** il n’y a pas de double authentification. Imposer des mots de
@@ -785,6 +840,8 @@ GET|PATCH|DELETE /api/v1/sites/:siteId
 GET|POST /api/v1/sites/:siteId/urls
 PATCH|DELETE /api/v1/sites/:siteId/urls/:siteUrlId
 GET /api/v1/sites/:siteId/checks
+DELETE /api/v1/sites/:siteId/permanent
+DELETE /api/v1/sites/:siteId/history
 GET /api/v1/checks
 GET /api/v1/checks/:checkId
 GET /api/v1/incidents
@@ -796,12 +853,18 @@ GET /api/v1/default-rules
 GET /api/v1/rules/import/template
 POST /api/v1/rules/import
 GET|PATCH /api/v1/organization
+POST /api/v1/organization/clear-sites
+POST /api/v1/organization/clear-history
+POST /api/v1/organization/reset
+POST /api/v1/organization/delete
 GET|POST /api/v1/organization/notification-emails
 PATCH|DELETE /api/v1/organization/notification-emails/:emailId
 GET|POST /api/v1/organization/webhook-tokens
 DELETE /api/v1/organization/webhook-tokens/:tokenId
 POST /api/v1/webhooks/notifications
 POST /api/v1/organizations
+GET|PATCH /api/v1/settings
+POST /api/v1/settings/test-mail
 GET|POST /api/v1/members
 PATCH|DELETE /api/v1/members/:membershipId
 POST /api/v1/runs/site
@@ -821,7 +884,8 @@ incidents et exécutions sont limités à l’organisation de la session. Le rô
 les incidents et lancer des contrôles ; la modification des règles et des
 membres est réservée à `ADMIN`/`OWNER`. La création d’organisation est réservée au `OWNER`.
 
-`DELETE /sites/:siteId` désactive le suivi sans effacer l’historique.
+`DELETE /sites/:siteId` désactive le suivi sans effacer l’historique. Pour
+effacer des données, voir [Suppressions définitives](#suppressions-définitives).
 
 Un site a une ou plusieurs pages (`/sites/:siteId/urls`), toutes sur le même
 hôte exact que son URL principale et dans la limite `maxUrlsPerSite` de
@@ -842,6 +906,30 @@ renvoie la même exécution. La migration `0003_manual_run_idempotency` ajoute
 cette contrainte. Un lancement renvoie une exécution `QUEUED` et ajoute les
 jobs à BullMQ ; son avancement dépend du worker et n’est pas à présenter comme
 terminé tant que le worker ne l’a pas confirmé.
+
+### Suppressions définitives
+
+Réservées à `ADMIN` et `OWNER`, elles se font depuis les sites, les incidents,
+les exécutions et « Organisation → Zone sensible ». Seule une sauvegarde de la
+base permet de revenir en arrière.
+
+| Action | Supprimé | Conservé |
+|---|---|---|
+| Supprimer un site, vider la liste | sites, pages, contrôles, incidents | règles, réglages, exécutions |
+| Effacer l’historique d’un site | ses contrôles et incidents | le site et ses pages |
+| Vider l’historique | contrôles, incidents, exécutions terminées | sites, règles, réglages |
+| Réinitialiser (mot de passe demandé) | toutes les données ; réglages remis à leur valeur de départ | membres, nom et nom court |
+| Supprimer l’organisation (mot de passe demandé) | l’organisation, ses données et ses utilisateurs | comptes membres d’une autre organisation |
+
+- Seul le propriétaire de l’organisation par défaut supprime une organisation.
+  L’organisation par défaut ne peut pas être supprimée.
+- Un site de la source déjà supprimé ne revient pas à la synchronisation. Une
+  réinitialisation lève cette exclusion.
+- Après un effacement d’historique, les sites sont contrôlés de nouveau et une
+  panne toujours présente est de nouveau signalée.
+- Les routes `organization/*` demandent `organizationId`, l’organisation affichée
+  à l’écran : la demande est refusée (`409`) si la session en a changé.
+- Les mots de passe refusés sont limités par `RATE_LIMIT_LOGIN_FAILURES`.
 
 ### Ajouter des sites
 
@@ -971,6 +1059,26 @@ Plusieurs cycles peuvent se terminer entre deux appels : demandez-en plusieurs
 avec `limit` (1 par défaut, 50 au maximum) et ignorez les `id` déjà traités.
 Réponses d’erreur : `401` jeton invalide, `403` webhook désactivé, `429` trop
 d’appels.
+
+### Paramètres généraux
+
+Le propriétaire de l’organisation par défaut dispose d’une page « Paramètres
+généraux », quelle que soit l’organisation ouverte. Elle règle, pour toute
+l’application : l’envoi des courriels (SMTP, Resend ou Brevo), l’adresse de
+l’application, la durée des sessions, la source des sites, la surveillance et les
+limites de débit.
+
+- Une valeur enregistrée ici remplace celle de `.env`. « Rétablir les valeurs
+  d’origine » revient à `.env`.
+- L’API applique le changement aussitôt, le worker en 15 secondes environ, sans
+  redémarrage.
+- Les mots de passe et jetons sont chiffrés en base avec `SETTINGS_SECRET` et ne
+  sont jamais renvoyés. Changer de serveur demande de les saisir de nouveau.
+- Restent dans `.env` : base de données, Redis, `CORS_ORIGINS`,
+  `TRUSTED_PROXIES`, `SETTINGS_SECRET` et les correspondances de champs.
+
+L’adresse du propriétaire est masquée aux autres membres (membres, destinataires
+et courriels groupés), sauf dans l’organisation par défaut.
 
 ### Limitation de débit
 

@@ -4,6 +4,7 @@ import type { Queue } from 'bullmq';
 import { ENV, type Env } from '../config/env';
 import { IncidentDigestService } from '../notifications/incident-digest.service';
 import { PrismaService } from '../prisma/prisma.module';
+import { AppSettingsService } from '../settings/app-settings.service';
 import {
   defaultJobOptions,
   QUEUE_BATCH,
@@ -27,9 +28,27 @@ export class MonitoringScheduler implements OnModuleInit {
     @InjectQueue(QUEUE_INSPECT) private readonly inspectQueue: Queue,
     private readonly cycles: NotificationCycleService,
     private readonly digests: IncidentDigestService,
+    private readonly settings: AppSettingsService,
   ) {}
 
   async onModuleInit(): Promise<void> {
+    // Les fréquences réglées dans l'interface doivent être connues avant la planification.
+    await this.settings.refreshSafely();
+    await this.schedule();
+    let current = this.frequencies();
+    this.settings.onChange(async () => {
+      if (this.frequencies() !== current) {
+        await this.schedule();
+        current = this.frequencies();
+      }
+    });
+  }
+
+  private frequencies(): string {
+    return `${this.env.SYNC_INTERVAL_CRON}|${this.env.BATCH_INTERVAL_CRON}`;
+  }
+
+  private async schedule(): Promise<void> {
     await Promise.all([
       this.syncQueue.upsertJobScheduler(
         'sites-sync',

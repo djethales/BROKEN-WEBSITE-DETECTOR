@@ -6,7 +6,7 @@ import { ENV, type Env } from '../config/env';
 import { PrismaService } from '../prisma/prisma.module';
 import { defaultJobOptions, QUEUE_NOTIFY } from '../queues/queues';
 import { digestMails, type DigestSite } from './incident-digest';
-import { activeRecipients, disabledRecipients, recipientsSelect } from './notification-recipients';
+import { disabledRecipients, recipientGroups, recipientsSelect } from './notification-recipients';
 
 /** Un rétablissement plus ancien n'est plus annoncé. */
 const RECOVERY_MAX_AGE_MS = 24 * 60 * 60 * 1000;
@@ -39,7 +39,7 @@ export class IncidentDigestService {
     @Inject(ENV)
     private readonly env: Pick<
       Env,
-      'ADMIN_ALERT_EMAIL' | 'CYCLE_STALE_MINUTES' | 'DASHBOARD_BASE_URL'
+      'ADMIN_ALERT_EMAIL' | 'CYCLE_STALE_MINUTES' | 'DASHBOARD_BASE_URL' | 'MAIL_PROVIDER'
     >,
     private readonly prisma: PrismaService,
     @InjectQueue(QUEUE_NOTIFY) private readonly notifyQueue: Queue,
@@ -47,6 +47,10 @@ export class IncidentDigestService {
 
   /** Une erreur ici ne doit jamais arrêter la surveillance. */
   async sendPending(now = new Date()): Promise<void> {
+    if (this.env.MAIL_PROVIDER === 'disabled') {
+      // Les incidents restent à annoncer jusqu'au réglage de l'envoi.
+      return;
+    }
     try {
       const organizations = await this.prisma.organization.findMany({
         where: {
@@ -153,7 +157,7 @@ export class IncidentDigestService {
       ? digestMails(
           { organizationName: organization.name, broken, recovered },
           {
-            active: activeRecipients(organization, this.env.ADMIN_ALERT_EMAIL),
+            groups: recipientGroups(organization, this.env.ADMIN_ALERT_EMAIL, organizationId),
             disabled: disabledRecipients(organization, this.env.ADMIN_ALERT_EMAIL),
           },
           new URL('/incidents', this.env.DASHBOARD_BASE_URL).toString(),

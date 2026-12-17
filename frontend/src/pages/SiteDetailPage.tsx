@@ -12,7 +12,7 @@ import {
   TextField,
 } from '@mui/material';
 import PlayArrowRoundedIcon from '@mui/icons-material/PlayArrowRounded';
-import { Link, useOutletContext, useParams } from 'react-router-dom';
+import { Link, useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import {
   incidentsApi,
   sitesApi,
@@ -21,7 +21,8 @@ import {
   type SiteDetail,
   type SitePage,
 } from '../api';
-import { canWrite, formatDateTime, formatDuration, statusLabel } from '../presentation';
+import { canAdminister, canWrite, formatDateTime, formatDuration, statusLabel } from '../presentation';
+import { ClearHistoryDialog, DeleteSiteDialog } from '../deletion';
 import { LaunchRunDialog, RunTracker, type LaunchedRun } from '../runs';
 import { StatusPill } from '../StatusPill';
 import {
@@ -121,6 +122,8 @@ export function SiteDetailPage() {
 function SiteDetailView({ siteId }: { siteId: string }) {
   const user = useOutletContext<SessionUser>();
   const writable = canWrite(user.role);
+  const canDelete = canAdminister(user.role);
+  const navigate = useNavigate();
   const [verdict, setVerdict] = useState<CheckVerdict | ''>('');
   const [checksPage, setChecksPage] = useState(1);
   const [incidentsPage, setIncidentsPage] = useState(1);
@@ -131,7 +134,9 @@ function SiteDetailView({ siteId }: { siteId: string }) {
   const incidents = useLoad(`${siteId}|${incidentsPage}`, () =>
     incidentsApi.list({ siteId, page: incidentsPage, pageSize: 5 }),
   );
-  const [dialog, setDialog] = useState<'run' | 'edit' | 'monitoring' | 'addPage' | null>(null);
+  const [dialog, setDialog] = useState<
+    'run' | 'edit' | 'monitoring' | 'addPage' | 'delete' | 'history' | null
+  >(null);
   const [pageTarget, setPageTarget] = useState<SitePage | null>(null);
   const [checkId, setCheckId] = useState('');
   const [launched, setLaunched] = useState<LaunchedRun | null>(null);
@@ -174,6 +179,11 @@ function SiteDetailView({ siteId }: { siteId: string }) {
                     <Button className="filter-submit" onClick={() => setDialog('monitoring')}>
                       {data.monitoringEnabled ? 'Désactiver' : 'Réactiver'}
                     </Button>
+                    {canDelete && (
+                      <Button className="filter-submit" onClick={() => setDialog('delete')}>
+                        Supprimer
+                      </Button>
+                    )}
                     <Button
                       className="primary-action"
                       startIcon={<PlayArrowRoundedIcon />}
@@ -292,6 +302,25 @@ function SiteDetailView({ siteId }: { siteId: string }) {
                   }}
                 />
               )}
+              {dialog === 'delete' && (
+                <DeleteSiteDialog
+                  site={data}
+                  onDone={() => navigate('/sites', { replace: true })}
+                  onClose={closeDialog}
+                />
+              )}
+              {dialog === 'history' && (
+                <ClearHistoryDialog
+                  site={data}
+                  onDone={(message) => {
+                    setNotice(message);
+                    setChecksPage(1);
+                    setIncidentsPage(1);
+                    refreshAll();
+                  }}
+                  onClose={closeDialog}
+                />
+              )}
               {dialog === 'addPage' && (
                 <AddPageDialog
                   site={data}
@@ -363,16 +392,23 @@ function SiteDetailView({ siteId }: { siteId: string }) {
             title="Historique des contrôles"
             subtitle={checks.data ? plural(checks.data.pagination.total, 'contrôle') : undefined}
             action={
-              <FilterSelect
-                label="Résultat"
-                allLabel="Tous les résultats"
-                value={verdict}
-                options={verdicts.map((value) => ({ value, label: statusLabel(value) }))}
-                onChange={(value) => {
-                  setVerdict(value);
-                  setChecksPage(1);
-                }}
-              />
+              <Box className="selection-bar">
+                {canDelete && (
+                  <Button className="filter-submit" onClick={() => setDialog('history')}>
+                    Effacer l’historique
+                  </Button>
+                )}
+                <FilterSelect
+                  label="Résultat"
+                  allLabel="Tous les résultats"
+                  value={verdict}
+                  options={verdicts.map((value) => ({ value, label: statusLabel(value) }))}
+                  onChange={(value) => {
+                    setVerdict(value);
+                    setChecksPage(1);
+                  }}
+                />
+              </Box>
             }
           >
             <LoadState state={checks} label="Chargement des contrôles">

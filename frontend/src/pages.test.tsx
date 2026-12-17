@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ManualRun, MembershipRole } from './api';
 import { IncidentDetailPage } from './pages/IncidentsPage';
 import { OrganizationPage } from './pages/OrganizationPage';
+import { SettingsPage } from './pages/SettingsPage';
 import { RulesPage } from './pages/RulesPage';
 import { SiteDetailPage } from './pages/SiteDetailPage';
 import { SitesPage } from './pages/SitesPage';
@@ -92,6 +93,7 @@ function open(path: string, role: MembershipRole = 'OWNER') {
     organizationId: 'o1',
     organizationName: 'Exemple',
     role,
+    isPlatformOwner: role === 'OWNER',
   };
   render(
     <MemoryRouter initialEntries={[path]}>
@@ -102,6 +104,8 @@ function open(path: string, role: MembershipRole = 'OWNER') {
           <Route path="/incidents/:incidentId" element={<IncidentDetailPage />} />
           <Route path="/rules" element={<RulesPage />} />
           <Route path="/organization" element={<OrganizationPage />} />
+          <Route path="/settings" element={<SettingsPage />} />
+          <Route path="/dashboard" element={<p>Accueil</p>} />
         </Route>
       </Routes>
     </MemoryRouter>,
@@ -576,6 +580,19 @@ describe('organisation et membres', () => {
     await waitFor(() => expect(calls.some((call) => call.method === 'DELETE')).toBe(true));
   });
 
+  it('masque l’adresse du propriétaire quand l’API ne la donne pas', async () => {
+    answers['GET /members'] = pageOf([
+      { ...member('m0', 'OWNER', ''), user: { id: 'u0', email: null, isActive: true } },
+    ]);
+    answers['GET /organization/notification-emails'] = {
+      data: [{ id: 'admin', email: null, isActive: true, isAdmin: true }],
+    };
+    open('/organization', 'ADMIN');
+    await waitFor(() =>
+      expect(screen.getAllByText('Propriétaire (adresse masquée)')).toHaveLength(2),
+    );
+  });
+
   it('un lecteur consulte sans modifier', async () => {
     answers['GET /members'] = pageOf([member('m1', 'VIEWER', 'moi@exemple.test')]);
     open('/organization', 'VIEWER');
@@ -587,5 +604,161 @@ describe('organisation et membres', () => {
       expect(screen.queryByRole('button', { name: label })).toBeNull();
     }
     expect(screen.queryByRole('button', { name: /Exporter/ })).toBeNull();
+  });
+});
+
+describe('paramètres généraux', () => {
+  const setting = (key: string, label: string, type: string, change: object = {}) => ({
+    key,
+    label,
+    type,
+    group: 'Envoi des courriels',
+    value: '',
+    defaultValue: '',
+    isSet: false,
+    isCustom: false,
+    isUnreadable: false,
+    ...change,
+  });
+  const onlySmtp = { showWhen: { key: 'MAIL_PROVIDER', values: ['smtp'] } };
+  const settings = (provider: string) => ({
+    secretsAvailable: true,
+    data: [
+      setting('MAIL_PROVIDER', 'Mode d’envoi', 'select', {
+        value: provider,
+        isCustom: provider === 'smtp',
+        options: [
+          { value: 'smtp', label: 'Serveur SMTP' },
+          { value: 'disabled', label: 'Aucun envoi' },
+        ],
+      }),
+      setting('SMTP_HOST', 'Serveur SMTP', 'text', onlySmtp),
+      setting('SMTP_PASSWORD', 'Mot de passe SMTP', 'secret', {
+        ...onlySmtp,
+        value: null,
+        isSet: true,
+      }),
+    ],
+  });
+
+  it('n’envoie que les valeurs modifiées et teste l’envoi', async () => {
+    answers['GET /settings'] = settings('disabled');
+    answers['PATCH /settings'] = settings('smtp');
+    answers['POST /settings/test-mail'] = new Failure(502, 'Le courriel n’est pas parti : refusé');
+    const user = open('/settings');
+    const provider = await screen.findByRole('combobox', { name: 'Mode d’envoi' });
+    expect(screen.queryByLabelText('Mot de passe SMTP')).toBeNull();
+    await user.click(provider);
+    await user.click(screen.getByRole('option', { name: 'Serveur SMTP' }));
+    await user.type(screen.getByRole('textbox', { name: 'Serveur SMTP' }), 'smtp.exemple.test');
+    expect(screen.getByText(/Laissez vide pour le conserver/)).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }));
+    await waitFor(() =>
+      expect(calls.find((call) => call.method === 'PATCH')?.body).toEqual({
+        values: { MAIL_PROVIDER: 'smtp', SMTP_HOST: 'smtp.exemple.test' },
+      }),
+    );
+    expect(await screen.findByText('Paramètres enregistrés.')).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Envoyer un essai' }));
+    expect(await screen.findByText('Le courriel n’est pas parti : refusé')).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Rétablir les valeurs d’origine' }));
+    await waitFor(() =>
+      expect(calls.filter((call) => call.method === 'PATCH')[1]?.body).toEqual({
+        values: { MAIL_PROVIDER: null },
+      }),
+    );
+  });
+
+  it('est fermé aux autres rôles', async () => {
+    open('/settings', 'ADMIN');
+    expect(await screen.findByText('Accueil')).toBeTruthy();
+    expect(calls).toHaveLength(0);
+  });
+});
+
+describe('suppressions définitives', () => {
+  const organization = {
+    id: 'o1', name: 'Exemple', slug: 'exemple', isDefault: false, maxUrlsPerSite: 3,
+    maxSitesPerCycle: 10, checkIntervalMinutes: 60, recheckDelayMinutes: 2, failureThreshold: 2,
+    emailNotificationsEnabled: true, webhookNotificationsEnabled: false,
+  };
+  beforeEach(() => {
+    answers['GET /sites'] = pageOf([site('a'), site('b')]);
+    answers['GET /organization'] = () => organization;
+    answers['GET /members'] = pageOf([]);
+    answers['GET /organization/notification-emails'] = { data: [] };
+    answers['GET /organization/webhook-tokens'] = { data: [] };
+  });
+
+  it('supprime un site, puis vide la liste, après confirmation', async () => {
+    answers['DELETE /sites/a/permanent'] = {};
+    answers['POST /organization/clear-sites'] = {};
+    const user = open('/sites', 'ADMIN');
+    await user.click(await screen.findByRole('button', { name: 'Supprimer Site a' }));
+    expect(calls.some((call) => call.method === 'DELETE')).toBe(false);
+    await user.click(screen.getByRole('button', { name: 'Supprimer définitivement' }));
+    expect(await screen.findByText('Le site « Site a » a été supprimé.')).toBeTruthy();
+    expect(calls.filter((call) => call.method === 'DELETE').map((call) => call.path)).toEqual([
+      '/sites/a/permanent',
+    ]);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    await user.click(await screen.findByRole('button', { name: 'Vider la liste' }));
+    await user.click(screen.getByRole('button', { name: 'Supprimer tous les sites' }));
+    await waitFor(() =>
+      expect(posts('/organization/clear-sites').map((call) => call.body)).toEqual([
+        { organizationId: 'o1' },
+      ]),
+    );
+  });
+
+  it('ne propose aucune suppression à un opérateur', async () => {
+    open('/sites', 'OPERATOR');
+    await screen.findByText('Site a');
+    expect(screen.queryByRole('button', { name: /Supprimer|Vider/ })).toBeNull();
+  });
+
+  it('demande le mot de passe et recharge les réglages après la réinitialisation', async () => {
+    answers['POST /organization/reset'] = (call: Call) =>
+      (call.body as { password: string }).password === 'bon'
+        ? {}
+        : new Failure(403, 'Mot de passe incorrect.');
+    const user = open('/organization', 'ADMIN');
+    await user.click(await screen.findByRole('button', { name: 'Réinitialiser l’organisation' }));
+    const confirm = screen.getByRole('button', { name: 'Tout réinitialiser' }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    const password = screen.getByLabelText(/Votre mot de passe/);
+    await user.type(password, 'non');
+    await user.click(confirm);
+    expect(await screen.findByText('Mot de passe incorrect.')).toBeTruthy();
+
+    await user.clear(password);
+    await user.type(password, 'bon');
+    organization.maxUrlsPerSite = 10;
+    await user.click(confirm);
+    await waitFor(() =>
+      expect((screen.getByLabelText(/Pages actives par site/) as HTMLInputElement).value).toBe('10'),
+    );
+    expect(posts('/organization/reset').at(-1)?.body).toEqual({
+      organizationId: 'o1',
+      password: 'bon',
+    });
+  });
+
+  it('réserve la suppression d’une organisation au propriétaire, hors organisation par défaut', async () => {
+    const name = 'Supprimer l’organisation';
+    open('/organization', 'ADMIN');
+    await screen.findByText('Zone sensible');
+    expect(screen.queryByRole('button', { name })).toBeNull();
+    cleanup();
+    open('/organization');
+    expect(await screen.findByRole('button', { name })).toBeTruthy();
+    cleanup();
+    answers['GET /organization'] = { ...organization, isDefault: true };
+    open('/organization');
+    await screen.findByText('Zone sensible');
+    expect(screen.queryByRole('button', { name })).toBeNull();
   });
 });

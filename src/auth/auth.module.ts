@@ -23,6 +23,6 @@ import { RateLimitService } from '../rate-limit/rate-limit.service';
     { provide: APP_GUARD, useExisting: RolesGuard },
     { provide: APP_GUARD, useExisting: RateLimitGuard },
   ],
-  exports: [AuthService],
+  exports: [AuthService, RateLimitService],
 })
 export class AuthModule {}

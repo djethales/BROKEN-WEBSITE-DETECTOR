@@ -85,6 +85,27 @@ model Organization {
   webhookTokens               WebhookToken[]
   notificationCycles          NotificationCycle[]
   notificationEmails          NotificationEmail[]
+  deletedSites                DeletedSite[]
+}
+
+/// Site de la source supprimé par un administrateur : la synchronisation ne le
+/// recrée pas.
+model DeletedSite {
+  organizationId String
+  externalId     String
+  deletedAt      DateTime     @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@id([organizationId, externalId])
+}
+
+/// Paramètre général modifié dans l'interface ; il remplace la valeur de .env.
+/// Les secrets sont chiffrés avec SETTINGS_SECRET.
+model AppSetting {
+  key         String   @id
+  value       String
+  updatedAt   DateTime @updatedAt
+  updatedById String?
 }
 
 /// Destinataire supplémentaire des courriels d'incident. L'adresse du
@@ -326,6 +347,8 @@ model Incident {
   pages              IncidentPage[]
 
   @@index([siteId, resolvedAt])
+  @@index([firstCheckId])
+  @@index([lastCheckId])
 }
 
 /// Page touchée par l'incident unique d'un site.
@@ -345,6 +368,8 @@ model IncidentPage {
 
   @@unique([incidentId, siteUrlId])
   @@index([siteUrlId, resolvedAt])
+  @@index([firstCheckId])
+  @@index([lastCheckId])
 }
 
 model JudgeUsage {

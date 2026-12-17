@@ -56,6 +56,7 @@ export class CollectorService {
     });
     const plan = planSync(existing, mapped.sites, this.env.SOURCE_STATUS_MAP, mapped.skipped);
 
+    let upserted = 0;
     for (const item of plan.upserts) {
       const site = item.incoming;
       if (site.rejectedUrls.length > 0) {
@@ -78,8 +79,20 @@ export class CollectorService {
         ? { currentState: item.currentState, stateSince: new Date(), stateReason: null as string | null }
         : {};
       const schedulePatch = item.resetSchedule ? { nextCheckAt: new Date() } : {};
-      await this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
-        const saved = await tx.site.upsert({
+      const saved = await this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+        // Attend une suppression en cours, pour ne pas recréer le site juste après.
+        const [present] = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT "id" FROM "Organization" WHERE "id" = ${organizationId} FOR KEY SHARE`;
+        const deleted = await tx.deletedSite.findUnique({
+          where: {
+            organizationId_externalId: { organizationId, externalId: site.externalId },
+          },
+          select: { externalId: true },
+        });
+        if (!present || deleted) {
+          return false;
+        }
+        const row = await tx.site.upsert({
           where: {
             organizationId_externalId: {
               organizationId,
@@ -97,13 +110,13 @@ export class CollectorService {
           select: { id: true },
         });
         await syncPrimaryUrl(tx, {
-          siteId: saved.id,
+          siteId: row.id,
           organizationId,
           url: site.url,
           origin: 'SYNC',
         });
         const pages = await syncSecondaryUrls(tx, {
-          siteId: saved.id,
+          siteId: row.id,
           organizationId,
           urls: site.urls,
           limit: organization.maxUrlsPerSite,
@@ -122,11 +135,13 @@ export class CollectorService {
         if (item.resetSchedule) {
           // Sortie de maintenance : comme le site, les pages repartent en UNKNOWN.
           await tx.siteUrl.updateMany({
-            where: { siteId: saved.id, organizationId },
+            where: { siteId: row.id, organizationId },
             data: { nextCheckAt: new Date(), currentState: 'UNKNOWN', stateSince: new Date() },
           });
         }
+        return true;
       });
+      upserted += saved ? 1 : 0;
     }
 
     if (plan.disableExternalIds.length > 0) {
@@ -138,7 +153,7 @@ export class CollectorService {
         data: { monitoringEnabled: false },
       });
     }
-    return { upserted: plan.upserts.length, disabled: plan.disableExternalIds.length };
+    return { upserted, disabled: plan.disableExternalIds.length };
   }
 
   private async fetchPayload(): Promise<unknown> {

@@ -191,7 +191,22 @@ export const envSchema = z.object({
   JUDGE_MODEL: z.string().optional().default('claude-haiku-4-5'),
   JUDGE_DAILY_CALL_LIMIT: intEnv(50, 0),
   ANTHROPIC_API_KEY: z.string().optional().default(''),
-  MAIL_PROVIDER: z.enum(['console', 'resend', 'brevo']).optional().default('console'),
+  // « disabled » : aucun envoi, en attendant le réglage dans l'interface.
+  MAIL_PROVIDER: z
+    .enum(['console', 'disabled', 'smtp', 'resend', 'brevo'])
+    .optional()
+    .default('console'),
+  SMTP_HOST: z.string().optional().default(''),
+  SMTP_PORT: intEnv(587, 1),
+  SMTP_SECURITY: z.enum(['starttls', 'tls', 'none']).optional().default('starttls'),
+  SMTP_USER: z.string().optional().default(''),
+  SMTP_PASSWORD: z.string().optional().default(''),
+  // Chiffre les mots de passe et jetons enregistrés depuis l'interface.
+  SETTINGS_SECRET: z
+    .string()
+    .optional()
+    .default('')
+    .refine((value) => value === '' || value.length >= 32, '32 caractères minimum'),
   MAIL_API_KEY: z.string().optional().default(''),
   MAIL_FROM: z.string().optional().default('monitor@localhost'),
   ADMIN_ALERT_EMAIL: z.string().email(),
@@ -227,11 +242,18 @@ export const envSchema = z.object({
       message: 'L’import depuis un réseau privé est interdit en production.',
     });
   }
-  if (env.MAIL_PROVIDER !== 'console' && !env.MAIL_API_KEY.trim()) {
+  if (env.MAIL_PROVIDER === 'smtp' && !env.SMTP_HOST.trim()) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['SMTP_HOST'],
+      message: 'valeur requise pour l’envoi par SMTP.',
+    });
+  }
+  if (['resend', 'brevo'].includes(env.MAIL_PROVIDER) && !env.MAIL_API_KEY.trim()) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       path: ['MAIL_API_KEY'],
-      message: 'MAIL_API_KEY est requis avec le fournisseur de courriel sélectionné.',
+      message: 'valeur requise avec le fournisseur de courriel choisi.',
     });
   }
 });

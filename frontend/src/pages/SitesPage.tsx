@@ -20,6 +20,7 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
+import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
 import AddRoundedIcon from '@mui/icons-material/AddRounded';
 import EditRoundedIcon from '@mui/icons-material/EditRounded';
 import LanguageRoundedIcon from '@mui/icons-material/LanguageRounded';
@@ -38,10 +39,11 @@ import {
 } from '../api';
 import { StatusPill } from '../StatusPill';
 import { LaunchRunDialog, RunTracker, type LaunchedRun } from '../runs';
+import { ClearSitesDialog, DeleteSiteDialog } from '../deletion';
 import { plural } from '../ui';
 import { ImportSitesDialog } from './ImportSitesDialog';
 import { SiteEditorDialog } from './SiteEditorDialog';
-import { formatDateTime, siteStateLabel } from '../presentation';
+import { canAdminister, formatDateTime, siteStateLabel } from '../presentation';
 
 const pageSize = 10;
 /** Limite de l'API pour un contrôle groupé. */
@@ -62,6 +64,7 @@ function messageFrom(error: unknown): string {
 export function SitesPage() {
   const user = useOutletContext<SessionUser>();
   const canWrite = user.role !== 'VIEWER';
+  const canDelete = canAdminister(user.role);
   const [searchParams, setSearchParams] = useSearchParams();
   const query = searchParams.get('q') ?? '';
   const [searchInput, setSearchInput] = useState(query);
@@ -76,6 +79,8 @@ export function SitesPage() {
   const [deactivateTarget, setDeactivateTarget] = useState<Site | null>(null);
   const [deactivateError, setDeactivateError] = useState('');
   const [deactivating, setDeactivating] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<Site | null>(null);
+  const [clearing, setClearing] = useState(false);
   const [notice, setNotice] = useState('');
   const [importing, setImporting] = useState(false);
   // La sélection est gardée d'une page de la liste à l'autre.
@@ -288,6 +293,15 @@ export function SitesPage() {
             </Typography>
           </Box>
           {loading && <CircularProgress size={20} aria-label="Chargement des sites" />}
+          {canDelete && selection.size === 0 && total > 0 && (
+            <Button
+              className="filter-submit"
+              startIcon={<DeleteOutlineRoundedIcon />}
+              onClick={() => setClearing(true)}
+            >
+              Vider la liste
+            </Button>
+          )}
           {canWrite && selection.size > 0 && (
             <Box className="selection-bar">
               <Typography variant="caption">
@@ -439,6 +453,16 @@ export function SitesPage() {
                           <PauseCircleOutlineRoundedIcon fontSize="small" />
                         </IconButton>
                       )}
+                      {canDelete && (
+                        <IconButton
+                          size="small"
+                          aria-label={`Supprimer ${site.name}`}
+                          title="Supprimer définitivement"
+                          onClick={() => setDeleteTarget(site)}
+                        >
+                          <DeleteOutlineRoundedIcon fontSize="small" />
+                        </IconButton>
+                      )}
                     </Box>
                   )}
                 </Box>
@@ -538,6 +562,33 @@ export function SitesPage() {
             setPage(0);
             setRefreshKey((key) => key + 1);
           }}
+        />
+      )}
+
+      {deleteTarget && (
+        <DeleteSiteDialog
+          site={deleteTarget}
+          onDone={(message) => {
+            select([deleteTarget], false);
+            setNotice(message);
+            if (result?.data.length === 1 && page > 0) {
+              setPage(page - 1);
+            } else {
+              setRefreshKey((key) => key + 1);
+            }
+          }}
+          onClose={() => setDeleteTarget(null)}
+        />
+      )}
+      {clearing && (
+        <ClearSitesDialog
+          onDone={(message) => {
+            setSelection(new Map());
+            setNotice(message);
+            setPage(0);
+            setRefreshKey((key) => key + 1);
+          }}
+          onClose={() => setClearing(false)}
         />
       )}
 
