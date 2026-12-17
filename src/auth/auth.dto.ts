@@ -24,6 +24,14 @@ export class LoginDto {
   organizationId?: string;
 }
 
+export class SwitchOrganizationDto {
+  @ApiProperty({ description: 'Organisation dont l’utilisateur est membre' })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(64)
+  organizationId!: string;
+}
+
 export class ForgotPasswordDto {
   @ApiProperty({ format: 'email' })
   @IsEmail()

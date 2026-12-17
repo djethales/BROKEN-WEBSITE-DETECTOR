@@ -3,26 +3,38 @@ import {
   Controller,
   ForbiddenException,
   Get,
+  HttpCode,
   Post,
   Req,
   Res,
+  UnauthorizedException,
 } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
   ApiBody,
+  ApiForbiddenResponse,
   ApiOkResponse,
   ApiOperation,
   ApiTags,
+  ApiTooManyRequestsResponse,
 } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import { Inject } from '@nestjs/common';
 import { ENV, type Env } from '../config/env';
 import { CurrentUser } from './current-user.decorator';
 import { AuthGuard, SESSION_COOKIE_NAME } from './auth.guard';
-import { AuthService } from './auth.service';
+import { AuthService, type LoginResult, type UserOrganization } from './auth.service';
 import type { AuthenticatedUser } from './auth.types';
-import { ForgotPasswordDto, LoginDto, ResetPasswordDto } from './auth.dto';
+import {
+  ForgotPasswordDto,
+  LoginDto,
+  ResetPasswordDto,
+  SwitchOrganizationDto,
+} from './auth.dto';
 import { Public } from './public.decorator';
+import { clientNetwork } from '../rate-limit/client-ip';
+import { RateLimit } from '../rate-limit/rate-limit.decorator';
+import { RateLimitService } from '../rate-limit/rate-limit.service';
 
 function requestSessionToken(request: Request): string | undefined {
   const header = request.headers.cookie;
@@ -42,10 +54,13 @@ export class AuthController {
     private readonly auth: AuthService,
     @Inject(ENV)
     private readonly env: Pick<Env, 'AUTH_SESSION_TTL_HOURS' | 'NODE_ENV' | 'CORS_ORIGINS'>,
+    private readonly limiter: RateLimitService,
   ) {}
 
   @Public()
   @Post('login')
+  @RateLimit('login')
+  @ApiTooManyRequestsResponse({ description: 'Trop de tentatives ; voir l’en-tête Retry-After.' })
   @ApiOperation({ summary: 'Ouvrir une session' })
   @ApiBody({ type: LoginDto })
   @ApiOkResponse({ description: 'Session créée dans un cookie HttpOnly.' })
@@ -55,7 +70,7 @@ export class AuthController {
     @Res({ passthrough: true }) response: Response,
   ): Promise<{ user: LoginResultUser; expiresAt: string }> {
     this.assertOriginAllowed(request);
-    const result = await this.auth.login(body.email, body.password, body.organizationId);
+    const result = await this.loginWithFailureLimit(body, request, response);
     response.cookie(SESSION_COOKIE_NAME, result.token, {
       httpOnly: true,
       secure: this.env.NODE_ENV === 'production',
@@ -68,6 +83,8 @@ export class AuthController {
 
   @Public()
   @Post('forgot-password')
+  @RateLimit('forgot-password')
+  @ApiTooManyRequestsResponse({ description: 'Trop de tentatives ; voir l’en-tête Retry-After.' })
   @ApiOperation({ summary: 'Demander un lien de réinitialisation du mot de passe' })
   @ApiBody({ type: ForgotPasswordDto })
   @ApiOkResponse({ description: 'Un message générique est retourné pour toute adresse valide.' })
@@ -84,6 +101,8 @@ export class AuthController {
 
   @Public()
   @Post('reset-password')
+  @RateLimit('reset-password')
+  @ApiTooManyRequestsResponse({ description: 'Trop de tentatives ; voir l’en-tête Retry-After.' })
   @ApiOperation({ summary: 'Réinitialiser le mot de passe avec un jeton valide' })
   @ApiBody({ type: ResetPasswordDto })
   @ApiOkResponse({ description: 'Mot de passe modifié et sessions existantes révoquées.' })
@@ -119,6 +138,56 @@ export class AuthController {
   ): Omit<AuthenticatedUser, 'sessionId'> {
     const { sessionId: _sessionId, ...profile } = user;
     return profile;
+  }
+
+  @Get('organizations')
+  @ApiOperation({ summary: 'Lister les organisations accessibles à l’utilisateur connecté' })
+  @ApiOkResponse({ description: 'Organisations actives et rôle de l’utilisateur dans chacune.' })
+  async listOrganizations(
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<{ data: UserOrganization[] }> {
+    return { data: await this.auth.listOrganizations(user) };
+  }
+
+  @Post('switch-organization')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Changer l’organisation de la session',
+    description:
+      'Les requêtes suivantes portent sur l’organisation choisie, avec le rôle que l’utilisateur y possède.',
+  })
+  @ApiBody({ type: SwitchOrganizationDto })
+  @ApiOkResponse({ description: 'Profil de la session dans la nouvelle organisation.' })
+  @ApiForbiddenResponse({ description: 'L’utilisateur n’est pas membre de cette organisation.' })
+  switchOrganization(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() body: SwitchOrganizationDto,
+  ): Promise<LoginResultUser> {
+    return this.auth.switchOrganization(user, body.organizationId);
+  }
+
+  /**
+   * Chaque essai est compté avant la vérification du mot de passe, pour que des
+   * essais simultanés ne contournent pas la limite. Le compteur est remis à zéro
+   * dès que l'essai n'est pas un échec d'identification.
+   */
+  private async loginWithFailureLimit(
+    body: LoginDto,
+    request: Request,
+    response: Response,
+  ): Promise<LoginResult> {
+    const identity = `${clientNetwork(request.ip)}|${body.email.trim().toLowerCase()}`;
+    await this.limiter.enforce('login-failures', identity, response);
+    try {
+      const result = await this.auth.login(body.email, body.password, body.organizationId);
+      await this.limiter.reset('login-failures', identity);
+      return result;
+    } catch (error) {
+      if (!(error instanceof UnauthorizedException)) {
+        await this.limiter.reset('login-failures', identity);
+      }
+      throw error;
+    }
   }
 
   private assertOriginAllowed(request: Request): void {

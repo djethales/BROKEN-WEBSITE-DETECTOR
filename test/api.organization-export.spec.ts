@@ -27,6 +27,7 @@ jest.mock('@nestjs/swagger', () => ({
   ApiProduces: () => (_target: object, _key: string, descriptor: PropertyDescriptor) => descriptor,
   ApiCookieAuth: () => () => undefined,
   ApiTags: () => () => undefined,
+  ApiTooManyRequestsResponse: () => () => undefined,
 }));
 jest.mock('../src/api/api.dto', () => new Proxy({}, { get: () => class {} }));
 jest.mock('../src/api/api.service', () => ({ ApiService: class {} }));

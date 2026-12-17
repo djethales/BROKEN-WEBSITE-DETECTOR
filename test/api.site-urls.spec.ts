@@ -28,6 +28,7 @@ const user: AuthenticatedUser = {
   organizationId: 'org-a',
   organizationName: 'Organisation A',
   role: 'OWNER',
+  isPlatformOwner: false,
   sessionId: 'session-a',
 };
 

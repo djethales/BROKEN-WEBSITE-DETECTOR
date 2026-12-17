@@ -21,6 +21,11 @@ import {
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IncidentType, MembershipRole, SiteState, Verdict } from '@prisma/client';
+import {
+  SITE_URL_MAX_LENGTH,
+  SITE_URL_MESSAGE,
+  SITE_URL_OPTIONS,
+} from '../sites/site-url.validation';
 
 export class PaginationDto {
   @IsOptional()
@@ -58,8 +63,8 @@ export class SiteQueryDto extends PaginationDto {
 
 export class SiteUrlInputDto {
   @ApiProperty({ example: 'https://www.exemple.fr/contact', description: 'Même hôte exact que l’URL principale.' })
-  @IsUrl({ protocols: ['http', 'https'], require_protocol: true })
-  @MaxLength(2048)
+  @IsUrl(SITE_URL_OPTIONS, { message: SITE_URL_MESSAGE })
+  @MaxLength(SITE_URL_MAX_LENGTH)
   url!: string;
 
   @ApiPropertyOptional({ example: 'Contact', maxLength: 120 })
@@ -87,8 +92,8 @@ export class CreateSiteDto {
   @Length(1, 120)
   name!: string;
 
-  @IsUrl({ protocols: ['http', 'https'], require_protocol: true })
-  @MaxLength(2048)
+  @IsUrl(SITE_URL_OPTIONS, { message: SITE_URL_MESSAGE })
+  @MaxLength(SITE_URL_MAX_LENGTH)
   url!: string;
 
   @ApiPropertyOptional({
@@ -127,8 +132,8 @@ export class UpdateSiteDto {
   name?: string;
 
   @IsOptional()
-  @IsUrl({ protocols: ['http', 'https'], require_protocol: true })
-  @MaxLength(2048)
+  @IsUrl(SITE_URL_OPTIONS, { message: SITE_URL_MESSAGE })
+  @MaxLength(SITE_URL_MAX_LENGTH)
   url?: string;
 
   @IsOptional()
@@ -367,6 +372,16 @@ export class UpdateOrganizationDto {
   @Min(1)
   @Max(10)
   failureThreshold?: number;
+
+  @ApiPropertyOptional({ description: 'Envoyer un courriel à l’ouverture et à la fin d’un incident.' })
+  @ValidateIf((_, value) => value !== undefined)
+  @IsBoolean()
+  emailNotificationsEnabled?: boolean;
+
+  @ApiPropertyOptional({ description: 'Permettre la lecture par POST /webhooks/notifications.' })
+  @ValidateIf((_, value) => value !== undefined)
+  @IsBoolean()
+  webhookNotificationsEnabled?: boolean;
 }
 
 export class CreateOrganizationDto {
@@ -377,18 +392,20 @@ export class CreateOrganizationDto {
   @IsString()
   @Length(3, 63)
   @Transform(({ value }) => (typeof value === 'string' ? value.trim().toLowerCase() : value))
-  @Matches(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+  @Matches(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, {
+    message: 'Le nom court accepte des lettres minuscules, des chiffres et des tirets.',
+  })
   slug!: string;
 }
 
 export class AddMemberDto {
-  @IsEmail()
+  @IsEmail({}, { message: 'L’adresse courriel n’est pas valide.' })
   @MaxLength(320)
   email!: string;
 
   @IsOptional()
   @IsString()
-  @MinLength(12)
+  @MinLength(12, { message: 'Le mot de passe doit contenir au moins 12 caractères.' })
   @MaxLength(128)
   password?: string;
 

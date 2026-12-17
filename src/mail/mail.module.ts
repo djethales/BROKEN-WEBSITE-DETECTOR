@@ -1,5 +1,8 @@
 import { Inject, Injectable, Logger, Module } from '@nestjs/common';
+import { createTransport } from 'nodemailer';
 import { ENV, type Env } from '../config/env';
+
+const SMTP_TIMEOUT_MS = 15_000;
 
 export interface OutboundMail {
   to: string[];
@@ -25,6 +28,13 @@ export class MailService implements MailProvider {
       this.logger.log({ to: mail.to, subject: mail.subject, text: mail.text }, 'email');
       return;
     }
+    if (this.env.MAIL_PROVIDER === 'disabled') {
+      throw new Error('L’envoi des courriels n’est pas configuré.');
+    }
+    if (this.env.MAIL_PROVIDER === 'smtp') {
+      await this.sendSmtp(mail);
+      return;
+    }
     if (this.env.MAIL_PROVIDER === 'resend') {
       await this.post('https://api.resend.com/emails', {
         authorization: `Bearer ${this.env.MAIL_API_KEY}`,
@@ -41,6 +51,32 @@ export class MailService implements MailProvider {
         textContent: mail.text,
       },
     });
+  }
+
+  /** Connexion ouverte à chaque envoi : un réglage modifié s'applique aussitôt. */
+  private async sendSmtp(mail: OutboundMail): Promise<void> {
+    const { SMTP_HOST, SMTP_PORT, SMTP_SECURITY, SMTP_USER, SMTP_PASSWORD, MAIL_FROM } = this.env;
+    const transport = createTransport({
+      host: SMTP_HOST,
+      port: SMTP_PORT,
+      secure: SMTP_SECURITY === 'tls',
+      requireTLS: SMTP_SECURITY === 'starttls',
+      ignoreTLS: SMTP_SECURITY === 'none',
+      ...(SMTP_USER ? { auth: { user: SMTP_USER, pass: SMTP_PASSWORD } } : {}),
+      connectionTimeout: SMTP_TIMEOUT_MS,
+      greetingTimeout: SMTP_TIMEOUT_MS,
+      socketTimeout: SMTP_TIMEOUT_MS,
+    });
+    try {
+      await transport.sendMail({
+        from: MAIL_FROM,
+        to: mail.to,
+        subject: mail.subject,
+        text: mail.text,
+      });
+    } finally {
+      transport.close();
+    }
   }
 
   private async post(

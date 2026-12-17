@@ -1,12 +1,14 @@
 import type { DomMetrics, IncidentType, LogEntry, MatchedRule, NavigationInfo, Verdict } from '../common/types';
+import type { EffectiveRule } from './organization-rules';
 import type { ErrorRule } from './rules.schema';
+import { testUntrustedPattern } from './safe-pattern';
 
 export interface EvaluateInput {
   entries: LogEntry[];
   dom: DomMetrics;
   navigation: NavigationInfo;
   noiseSignatures: ReadonlySet<string>;
-  rules: ErrorRule[];
+  rules: EffectiveRule[];
   visibleTextMinLength: number;
   ignoredThirdPartyDomains: string[];
   unknownThirdPartyPolicy: 'ignore' | 'doubtful';
@@ -28,17 +30,21 @@ const VERDICT_RANK: Record<Verdict, number> = {
   BROKEN: 4,
 };
 
-function testPattern(pattern: string | undefined, value: string | undefined): boolean {
+function testPattern(
+  pattern: string | undefined,
+  value: string | undefined,
+  untrusted = false,
+): boolean {
   if (!pattern) {
     return true;
   }
   if (!value) {
     return false;
   }
-  return new RegExp(pattern, 'i').test(value);
+  return untrusted ? testUntrustedPattern(pattern, value) : new RegExp(pattern, 'i').test(value);
 }
 
-export function ruleMatchesEntry(rule: ErrorRule, entry: LogEntry): boolean {
+export function ruleMatchesEntry(rule: EffectiveRule, entry: LogEntry): boolean {
   if (rule.source === 'dom' || rule.domCheck) {
     return false;
   }
@@ -52,9 +58,9 @@ export function ruleMatchesEntry(rule: ErrorRule, entry: LogEntry): boolean {
     return false;
   }
   return (
-    testPattern(rule.urlMatch, entry.url) &&
-    testPattern(rule.textMatch, entry.text) &&
-    testPattern(rule.statusMatch, entry.status)
+    testPattern(rule.urlMatch, entry.url, rule.untrusted) &&
+    testPattern(rule.textMatch, entry.text, rule.untrusted) &&
+    testPattern(rule.statusMatch, entry.status, rule.untrusted)
   );
 }
 

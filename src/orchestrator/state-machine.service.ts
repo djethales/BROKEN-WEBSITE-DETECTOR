@@ -1,12 +1,10 @@
-import { InjectQueue } from '@nestjs/bullmq';
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { Queue } from 'bullmq';
 import Redis from 'ioredis';
 import type { Prisma } from '@prisma/client';
 import { INCIDENT_LABELS, type IncidentType, type LogEntry } from '../common/types';
 import { PrismaService } from '../prisma/prisma.module';
 import { REDIS } from '../redis/redis.module';
-import { defaultJobOptions, EVENTS_CHANNEL, QUEUE_NOTIFY } from '../queues/queues';
+import { EVENTS_CHANNEL } from '../queues/queues';
 import { aggregateSiteState, planIncident } from './aggregate';
 import { transition } from './transition';
 
@@ -17,7 +15,6 @@ export class StateMachineService {
   constructor(
     private readonly prisma: PrismaService,
     @Inject(REDIS) private readonly redis: Redis,
-    @InjectQueue(QUEUE_NOTIFY) private readonly notifyQueue: Queue,
   ) {}
 
   /**
@@ -102,7 +99,7 @@ export class StateMachineService {
       });
 
       let incidentId: string | null = null;
-      let notifyKind: 'open' | 'resolve' | null = null;
+      let incidentEvent: 'open' | 'resolve' | null = null;
       if (plan.incident === 'create' && check.incidentType) {
         const created = await tx.incident.create({
           data: {
@@ -121,10 +118,10 @@ export class StateMachineService {
           },
         });
         incidentId = created.id;
-        notifyKind = 'open';
+        incidentEvent = 'open';
       } else if (open) {
         if (plan.page === 'open' && check.incidentType) {
-          // Aggravation : la page rejoint l'incident en cours, sans notification.
+          // Aggravation : la page rejoint l'incident en cours, sans nouveau courriel.
           await tx.incidentPage.upsert({
             where: { incidentId_siteUrlId: { incidentId: open.id, siteUrlId: page.id } },
             create: {
@@ -153,7 +150,7 @@ export class StateMachineService {
             data: { resolvedAt: now, lastCheckId: check.id },
           });
           incidentId = open.id;
-          notifyKind = 'resolve';
+          incidentEvent = 'resolve';
         } else if (plan.page !== 'none') {
           await tx.incident.update({ where: { id: open.id }, data: { lastCheckId: check.id } });
         }
@@ -185,7 +182,7 @@ export class StateMachineService {
         siteChanged,
         pageState: result.currentState,
         incidentId,
-        notifyKind,
+        incidentEvent,
       };
     });
     if (!outcome) {
@@ -204,21 +201,16 @@ export class StateMachineService {
         at: now.toISOString(),
       }),
     );
-    const { incidentId, notifyKind } = outcome;
-    if (incidentId && notifyKind) {
+    const { incidentId, incidentEvent } = outcome;
+    if (incidentId && incidentEvent) {
       await this.redis.publish(
         EVENTS_CHANNEL,
         JSON.stringify({
-          type: notifyKind === 'open' ? 'incident-opened' : 'incident-resolved',
+          type: incidentEvent === 'open' ? 'incident-opened' : 'incident-resolved',
           siteId: outcome.siteId,
           incidentId,
           at: now.toISOString(),
         }),
-      );
-      await this.notifyQueue.add(
-        'notify',
-        { incidentId, kind: notifyKind },
-        { ...defaultJobOptions, jobId: `notify:${incidentId}:${notifyKind}` },
       );
     }
     this.logger.log(

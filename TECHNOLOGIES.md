@@ -59,8 +59,8 @@ Les éléments ci-dessous restent des propositions, pas des dépendances sélect
   recommandé** pour la maquette ; MUI X Charts reste une alternative ;
 - formulaires : React Hook Form avec Zod pour la validation côté client, en
   complément de la validation autoritaire de l’API ;
-- tests frontend : Vitest et Testing Library ; tests de parcours avec
-  Playwright à définir.
+- tests de parcours du frontend : Playwright, à définir. Les tests de composants
+  utilisent Vitest et Testing Library (`npm --prefix frontend test`).
 
 Les graphiques afficheront des indicateurs de surveillance (sites en panne,
 incidents et contrôles récents), plutôt que des métriques de vente de la maquette

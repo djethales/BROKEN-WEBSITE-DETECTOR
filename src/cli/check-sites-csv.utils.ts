@@ -1,108 +1,9 @@
+import { detectDelimiter, parseCsvRecords } from '../common/csv';
 import { normalizeRequestedUrl, type RequestedUrl } from './check-sites.utils';
 
 export interface CsvInput {
   filePath: string;
   column: string;
-}
-
-function detectDelimiter(text: string): ',' | ';' {
-  let inQuotes = false;
-  let commas = 0;
-  let semicolons = 0;
-  for (let index = 0; index < text.length; index += 1) {
-    const character = text[index];
-    if (character === '"') {
-      if (inQuotes && text[index + 1] === '"') {
-        index += 1;
-      } else {
-        inQuotes = !inQuotes;
-      }
-    } else if (!inQuotes && (character === '\r' || character === '\n')) {
-      break;
-    } else if (!inQuotes && character === ',') {
-      commas += 1;
-    } else if (!inQuotes && character === ';') {
-      semicolons += 1;
-    }
-  }
-  return semicolons > commas ? ';' : ',';
-}
-
-function parseRecords(text: string, delimiter: ',' | ';'): string[][] {
-  const records: string[][] = [];
-  let record: string[] = [];
-  let field = '';
-  let inQuotes = false;
-  let quoteClosed = false;
-
-  const finishField = () => {
-    record.push(field);
-    field = '';
-    quoteClosed = false;
-  };
-  const finishRecord = () => {
-    finishField();
-    if (record.some((value) => value.trim().length > 0)) {
-      records.push(record);
-    }
-    record = [];
-  };
-
-  for (let index = 0; index < text.length; index += 1) {
-    const character = text[index];
-    if (inQuotes) {
-      if (character === '"') {
-        if (text[index + 1] === '"') {
-          field += '"';
-          index += 1;
-        } else {
-          inQuotes = false;
-          quoteClosed = true;
-        }
-      } else {
-        field += character;
-      }
-      continue;
-    }
-
-    if (quoteClosed) {
-      if (character === delimiter) {
-        finishField();
-      } else if (character === '\r' || character === '\n') {
-        if (character === '\r' && text[index + 1] === '\n') {
-          index += 1;
-        }
-        finishRecord();
-      } else if (character !== ' ' && character !== '\t') {
-        throw new Error('CSV invalide : caractère inattendu après un champ entre guillemets.');
-      }
-      continue;
-    }
-
-    if (character === '"') {
-      if (field.length > 0) {
-        throw new Error('CSV invalide : guillemet inattendu dans un champ.');
-      }
-      inQuotes = true;
-    } else if (character === delimiter) {
-      finishField();
-    } else if (character === '\r' || character === '\n') {
-      if (character === '\r' && text[index + 1] === '\n') {
-        index += 1;
-      }
-      finishRecord();
-    } else {
-      field += character;
-    }
-  }
-
-  if (inQuotes) {
-    throw new Error('CSV invalide : guillemet non fermé.');
-  }
-  if (field.length > 0 || record.length > 0 || quoteClosed) {
-    finishRecord();
-  }
-  return records;
 }
 
 export function parseCsvArguments(args: string[]): CsvInput {
@@ -141,7 +42,9 @@ export function parseCsvArguments(args: string[]): CsvInput {
 
 export function parseCsvUrlColumn(text: string, columnName: string): RequestedUrl[] {
   const content = text.replace(/^\uFEFF/, '');
-  const records = parseRecords(content, detectDelimiter(content));
+  const records = parseCsvRecords(content, detectDelimiter(content)).map(
+    ({ fields }) => fields,
+  );
   const header = records[0];
   if (!header) {
     throw new Error('Le fichier CSV est vide.');

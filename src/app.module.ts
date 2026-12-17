@@ -4,6 +4,7 @@ import { PrismaModule } from './prisma/prisma.module';
 import { RedisModule } from './redis/redis.module';
 import { QueueModule } from './queues/queue.module';
 import { MailModule } from './mail/mail.module';
+import { DefaultRulesController } from './rules/default-rules.controller';
 import { RulesService } from './rules/rules.service';
 import { CollectorService } from './agents/collector/collector.service';
 import { BrowserService } from './agents/inspector/browser.service';
@@ -12,6 +13,8 @@ import { StateMachineService } from './orchestrator/state-machine.service';
 import { HealthController } from './health.controller';
 import { AuthModule } from './auth/auth.module';
 import { ApiModule } from './api/api.module';
+import { DeletionModule } from './deletion/deletion.module';
+import { SettingsModule } from './settings/settings.module';
 
 @Module({
   imports: [
@@ -20,10 +23,12 @@ import { ApiModule } from './api/api.module';
     RedisModule,
     QueueModule,
     MailModule,
+    SettingsModule,
     AuthModule,
     ApiModule,
+    DeletionModule,
   ],
-  controllers: [HealthController],
+  controllers: [HealthController, DefaultRulesController],
   providers: [
     RulesService,
     CollectorService,

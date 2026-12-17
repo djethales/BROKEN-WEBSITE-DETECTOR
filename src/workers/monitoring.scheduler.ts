@@ -2,14 +2,17 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import type { Queue } from 'bullmq';
 import { ENV, type Env } from '../config/env';
+import { IncidentDigestService } from '../notifications/incident-digest.service';
 import { PrismaService } from '../prisma/prisma.module';
+import { AppSettingsService } from '../settings/app-settings.service';
 import {
   defaultJobOptions,
   QUEUE_BATCH,
   QUEUE_INSPECT,
   QUEUE_SYNC,
 } from '../queues/queues';
-import { dispatchDuePages, type DuePage } from './dispatch-due-sites';
+import { dispatchDuePages, isCyclePageQueued, type DuePage } from './dispatch-due-sites';
+import { NotificationCycleService } from './notification-cycles.service';
 
 type SchedulerEnv = Pick<Env, 'SYNC_INTERVAL_CRON' | 'BATCH_INTERVAL_CRON'>;
 
@@ -23,9 +26,29 @@ export class MonitoringScheduler implements OnModuleInit {
     @InjectQueue(QUEUE_SYNC) private readonly syncQueue: Queue,
     @InjectQueue(QUEUE_BATCH) private readonly batchQueue: Queue,
     @InjectQueue(QUEUE_INSPECT) private readonly inspectQueue: Queue,
+    private readonly cycles: NotificationCycleService,
+    private readonly digests: IncidentDigestService,
+    private readonly settings: AppSettingsService,
   ) {}
 
   async onModuleInit(): Promise<void> {
+    // Les fréquences réglées dans l'interface doivent être connues avant la planification.
+    await this.settings.refreshSafely();
+    await this.schedule();
+    let current = this.frequencies();
+    this.settings.onChange(async () => {
+      if (this.frequencies() !== current) {
+        await this.schedule();
+        current = this.frequencies();
+      }
+    });
+  }
+
+  private frequencies(): string {
+    return `${this.env.SYNC_INTERVAL_CRON}|${this.env.BATCH_INTERVAL_CRON}`;
+  }
+
+  private async schedule(): Promise<void> {
     await Promise.all([
       this.syncQueue.upsertJobScheduler(
         'sites-sync',
@@ -42,6 +65,10 @@ export class MonitoringScheduler implements OnModuleInit {
   }
 
   async enqueueDueSites(): Promise<{ queued: number; skipped: number }> {
+    await this.cycles.closeAbandoned((pageId, cycleId) =>
+      isCyclePageQueued(this.inspectQueue, pageId, cycleId),
+    );
+    await this.digests.sendPending();
     const now = new Date();
     const pages = await this.prisma.$queryRaw<DuePage[]>`
       WITH due_sites AS (
@@ -88,15 +115,24 @@ export class MonitoringScheduler implements OnModuleInit {
       ORDER BY page."organizationId", page."nextCheckAt", page."id"
     `;
 
-    const result = await dispatchDuePages(pages, {
-      getJob: (jobId) => this.inspectQueue.getJob(jobId),
-      add: (jobId, page) =>
-        this.inspectQueue.add(
-          'inspect-url',
-          { siteUrlId: page.id, siteId: page.siteId, organizationId: page.organizationId },
-          { ...defaultJobOptions, jobId },
-        ),
-    });
+    const result = await dispatchDuePages(
+      pages,
+      {
+        getJob: (jobId) => this.inspectQueue.getJob(jobId),
+        add: (jobId, page, cycleId) =>
+          this.inspectQueue.add(
+            'inspect-url',
+            {
+              siteUrlId: page.id,
+              siteId: page.siteId,
+              organizationId: page.organizationId,
+              ...(cycleId ? { cycleId } : {}),
+            },
+            { ...defaultJobOptions, jobId },
+          ),
+      },
+      (ready) => this.cycles.open(ready),
+    );
     const { queued, skipped } = result;
     this.logger.log({ queued, skipped }, 'contrôles planifiés');
     return result;

@@ -1,15 +1,15 @@
 import { InjectQueue, Processor, WorkerHost } from '@nestjs/bullmq';
-import { Inject, Logger } from '@nestjs/common';
-import { INCIDENT_LABELS, type IncidentType } from '../common/types';
+import { Inject, Logger, type OnApplicationBootstrap } from '@nestjs/common';
 import { toJson } from '../common/json';
 import { ENV, type Env, getEnv } from '../config/env';
 import { CollectorService } from '../agents/collector/collector.service';
 import { InspectorService } from '../agents/inspector/inspector.service';
-import { MailService } from '../mail/mail.module';
+import { MailService, type OutboundMail } from '../mail/mail.module';
 import { PrismaService } from '../prisma/prisma.module';
 import { StateMachineService } from '../orchestrator/state-machine.service';
 import { evaluateCheck, mergeAnalyses } from '../rules/evaluate';
 import { RulesService } from '../rules/rules.service';
+import { AppSettingsService } from '../settings/app-settings.service';
 import {
   defaultJobOptions,
   QUEUE_BATCH,
@@ -19,7 +19,8 @@ import {
 } from '../queues/queues';
 import { markManualRunStarted, recordManualRunPage } from './manual-run-progress';
 import { MonitoringScheduler } from './monitoring.scheduler';
-import { SiteHistoryExportService } from './site-history-export';
+import { NotificationCycleService } from './notification-cycles.service';
+import { SiteHistoryService } from './site-history';
 import type { Job, Queue } from 'bullmq';
 
 interface InspectJobData {
@@ -28,11 +29,8 @@ interface InspectJobData {
   siteId: string;
   organizationId: string;
   manualRunId?: string;
-}
-
-interface NotificationJobData {
-  incidentId: string;
-  kind: 'open' | 'resolve';
+  /** Cycle de notification suivi pour le webhook. */
+  cycleId?: string;
 }
 
 @Processor(QUEUE_SYNC)
@@ -72,7 +70,7 @@ export class DueSitesProcessor extends WorkerHost {
 }
 
 @Processor(QUEUE_INSPECT, { concurrency: getEnv().INSPECT_CONCURRENCY })
-export class InspectionProcessor extends WorkerHost {
+export class InspectionProcessor extends WorkerHost implements OnApplicationBootstrap {
   private readonly logger = new Logger(InspectionProcessor.name);
 
   constructor(
@@ -81,9 +79,19 @@ export class InspectionProcessor extends WorkerHost {
     private readonly inspector: InspectorService,
     private readonly rules: RulesService,
     private readonly stateMachine: StateMachineService,
-    private readonly siteHistoryExport: SiteHistoryExportService,
+    private readonly siteHistory: SiteHistoryService,
+    private readonly cycles: NotificationCycleService,
+    private readonly settings: AppSettingsService,
   ) {
     super();
+  }
+
+  onApplicationBootstrap(): void {
+    const apply = () => {
+      this.worker.concurrency = this.env.INSPECT_CONCURRENCY;
+    };
+    apply();
+    this.settings.onChange(apply);
   }
 
   async process(job: Job<InspectJobData>): Promise<{ checkId?: string; skipped?: boolean }> {
@@ -136,12 +144,13 @@ export class InspectionProcessor extends WorkerHost {
       return { skipped: true };
     }
 
-    const [inspection, knownNoise] = await Promise.all([
+    const [inspection, knownNoise, rules] = await Promise.all([
       this.inspector.inspect(page.url),
       this.prisma.knownNoise.findMany({
         where: { siteId: page.site.id, isActive: true },
         select: { signature: true },
       }),
+      this.rules.getRulesFor(data.organizationId),
     ]);
     const noiseSignatures = new Set(knownNoise.map((item) => item.signature));
     const analyses = inspection.captures.map((capture) =>
@@ -150,7 +159,7 @@ export class InspectionProcessor extends WorkerHost {
         dom: capture.dom,
         navigation: capture.navigation,
         noiseSignatures,
-        rules: this.rules.getRules(),
+        rules,
         visibleTextMinLength: this.env.VISIBLE_TEXT_MIN_LENGTH,
         ignoredThirdPartyDomains: this.env.IGNORED_THIRD_PARTY_DOMAINS,
         unknownThirdPartyPolicy: this.env.UNKNOWN_THIRD_PARTY_POLICY,
@@ -190,7 +199,7 @@ export class InspectionProcessor extends WorkerHost {
     });
 
     await this.stateMachine.apply(check.id);
-    await this.siteHistoryExport.captureCompletedCycle(page.site.id);
+    await this.siteHistory.captureCompletedCycle(page.site.id);
     this.logger.log(
       { siteId: page.site.id, siteUrlId: page.id, checkId: check.id, verdict: analysis.verdict },
       'contrôle terminé',
@@ -200,6 +209,9 @@ export class InspectionProcessor extends WorkerHost {
 
   /** La progression ne doit jamais relancer une inspection déjà faite. */
   private async recordProgress(data: InspectJobData, outcome: 'completed' | 'failed'): Promise<void> {
+    if (data.cycleId && data.siteUrlId) {
+      await this.cycles.completePage(data.cycleId, data.siteUrlId);
+    }
     if (!data.manualRunId) {
       return;
     }
@@ -214,72 +226,25 @@ export class InspectionProcessor extends WorkerHost {
   }
 }
 
+/** Envoie les courriels préparés par IncidentDigestService. */
 @Processor(QUEUE_NOTIFY)
 export class NotificationProcessor extends WorkerHost {
   private readonly logger = new Logger(NotificationProcessor.name);
 
-  constructor(
-    @Inject(ENV) private readonly env: Env,
-    private readonly prisma: PrismaService,
-    private readonly mail: MailService,
-  ) {
+  constructor(private readonly mail: MailService) {
     super();
   }
 
-  async process(job: Job<NotificationJobData>): Promise<void> {
-    if (
-      job.name !== 'notify' ||
-      !job.data?.incidentId ||
-      (job.data.kind !== 'open' && job.data.kind !== 'resolve')
-    ) {
+  async process(job: Job<OutboundMail>): Promise<void> {
+    if (job.name === 'notify') {
+      // Ancien job, un par incident : le courriel groupé reprend cet incident.
+      return;
+    }
+    if (job.name !== 'send-mail' || !job.data?.to?.length || !job.data.subject) {
       throw new Error('Données de notification invalides');
     }
-    const incident = await this.prisma.incident.findUnique({
-      where: { id: job.data.incidentId },
-      include: {
-        site: true,
-        lastCheck: true,
-        pages: {
-          orderBy: { openedAt: 'asc' },
-          include: { siteUrl: { select: { url: true, label: true } } },
-        },
-      },
-    });
-    if (!incident) {
-      throw new Error(`Incident introuvable : ${job.data.incidentId}`);
-    }
-
-    const recipients = incident.site.alertEmails.length
-      ? [...new Set(incident.site.alertEmails)]
-      : [this.env.ADMIN_ALERT_EMAIL];
-    const resolved = job.data.kind === 'resolve';
-    const check = incident.lastCheck;
-    const incidentType: IncidentType = incident.type;
-    const pageLines = incident.pages.length
-      ? incident.pages.map((page) => {
-          const label = page.siteUrl.label ? ` (${page.siteUrl.label})` : '';
-          const status = page.resolvedAt ? 'rétablie' : 'en panne';
-          return `- ${page.siteUrl.url}${label} : ${INCIDENT_LABELS[page.type]}, ${status}`;
-        })
-      : [`- ${incident.site.url}`];
-    await this.mail.send({
-      to: recipients,
-      subject: `[Monitor] ${resolved ? 'Site rétabli' : 'Incident'} : ${incident.site.name}`,
-      text: [
-        `Site : ${incident.site.name}`,
-        `Incident : ${INCIDENT_LABELS[incidentType]}`,
-        `Pages touchées :`,
-        ...pageLines,
-        `État : ${resolved ? 'résolu' : 'ouvert'}`,
-        `Détail : ${check.reason ?? 'Aucun détail disponible.'}`,
-        `Date du contrôle : ${check.startedAt.toISOString()}`,
-      ].join('\n'),
-    });
-
-    await this.prisma.incident.update({
-      where: { id: incident.id },
-      data: resolved ? { notifiedResolvedAt: new Date() } : { notifiedOpenAt: new Date() },
-    });
-    this.logger.log({ incidentId: incident.id, kind: job.data.kind }, 'notification envoyée');
+    const { to, subject, text } = job.data;
+    await this.mail.send({ to, subject, text });
+    this.logger.log({ recipients: to.length }, 'notification envoyée');
   }
 }

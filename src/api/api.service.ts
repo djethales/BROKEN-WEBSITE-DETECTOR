@@ -10,10 +10,13 @@ import {
 } from '@nestjs/common';
 import { MembershipRole, Prisma, SiteState } from '@prisma/client';
 import type { Queue } from 'bullmq';
+import { canSeeOwnerEmail } from '../tenancy/owner-privacy';
+import { LEGACY_ORGANIZATION_ID } from '../tenancy/tenancy.constants';
 import { PrismaService } from '../prisma/prisma.module';
 import { AuthenticatedUser } from '../auth/auth.types';
 import { hashPassword } from '../auth/password';
 import { errorRuleSchema } from '../rules/rules.schema';
+import { isPatternTooSlow } from '../rules/safe-pattern';
 import { defaultJobOptions, QUEUE_INSPECT } from '../queues/queues';
 import { serializeSiteHistoryCsv } from '../common/site-history-csv';
 import {
@@ -67,6 +70,8 @@ const organizationSelect = {
   checkIntervalMinutes: true,
   recheckDelayMinutes: true,
   failureThreshold: true,
+  emailNotificationsEnabled: true,
+  webhookNotificationsEnabled: true,
   createdAt: true,
   updatedAt: true,
 } satisfies Prisma.OrganizationSelect;
@@ -464,7 +469,8 @@ export class ApiService {
     const updated = await this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
       const result = await tx.incident.updateMany({
         where: { id: incident.id, resolvedAt: null },
-        data: { resolvedAt: now },
+        // Clos à la main : pas de courriel « rétabli ».
+        data: { resolvedAt: now, notifiedResolvedAt: now },
       });
       if (result.count > 0) {
         // Les pages encore touchées sont closes avec l'incident.
@@ -513,6 +519,7 @@ export class ApiService {
     if (!valid.success) {
       throw new BadRequestException(valid.error.issues.map((issue) => issue.message));
     }
+    this.assertFastPatterns(valid.data);
     try {
       return await this.prisma.errorRule.create({
         data: {
@@ -566,6 +573,7 @@ export class ApiService {
     if (!valid.success) {
       throw new BadRequestException(valid.error.issues.map((issue) => issue.message));
     }
+    this.assertFastPatterns(valid.data);
     return this.prisma.errorRule.update({
       where: { id, organizationId: user.organizationId },
       data: proposed,
@@ -586,7 +594,7 @@ export class ApiService {
     if (!organization) {
       throw new NotFoundException('Organisation introuvable.');
     }
-    return organization;
+    return { ...organization, isDefault: organization.id === LEGACY_ORGANIZATION_ID };
   }
 
   async createOrganization(user: AuthenticatedUser, dto: CreateOrganizationDto) {
@@ -620,6 +628,8 @@ export class ApiService {
         checkIntervalMinutes: dto.checkIntervalMinutes,
         recheckDelayMinutes: dto.recheckDelayMinutes,
         failureThreshold: dto.failureThreshold,
+        emailNotificationsEnabled: dto.emailNotificationsEnabled,
+        webhookNotificationsEnabled: dto.webhookNotificationsEnabled,
       },
       select: organizationSelect,
     });
@@ -642,7 +652,14 @@ export class ApiService {
       }),
       this.prisma.membership.count({ where }),
     ]);
-    return this.page(data, total, query);
+    const visible = canSeeOwnerEmail(user)
+      ? data
+      : data.map((member) =>
+          member.role === MembershipRole.OWNER
+            ? { ...member, user: { ...member.user, email: null } }
+            : member,
+        );
+    return this.page(visible, total, query);
   }
 
   async addMember(user: AuthenticatedUser, dto: AddMemberDto) {
@@ -897,6 +914,21 @@ export class ApiService {
       throw new NotFoundException('Organisation introuvable.');
     }
     return organization.maxUrlsPerSite;
+  }
+
+  /** Une expression trop lente ralentirait les contrôles de toutes les organisations. */
+  private assertFastPatterns(rule: {
+    urlMatch?: string;
+    textMatch?: string;
+    statusMatch?: string;
+  }): void {
+    for (const pattern of [rule.urlMatch, rule.textMatch, rule.statusMatch]) {
+      if (pattern && isPatternTooSlow(pattern)) {
+        throw new BadRequestException(
+          'Cette expression est trop lente à évaluer. Simplifiez les répétitions imbriquées.',
+        );
+      }
+    }
   }
 
   private assertSameHost(primaryUrl: string, url: string): void {

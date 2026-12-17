@@ -60,6 +60,58 @@ describe('AuthService', () => {
     ).rejects.toBeInstanceOf(UnauthorizedException);
   });
 
+  it('switches the session only to an active organization the user belongs to', async () => {
+    const current = {
+      userId: 'user-1',
+      email: 'admin@example.test',
+      membershipId: 'membership-1',
+      organizationId: 'org-a',
+      organizationName: 'Organisation A',
+      role: MembershipRole.OWNER,
+      isPlatformOwner: true,
+      sessionId: 'session-1',
+    };
+    const findFirst = jest.fn().mockResolvedValue({
+      id: 'membership-2',
+      organizationId: 'org-b',
+      role: MembershipRole.ADMIN,
+      organization: { name: 'Organisation B' },
+    });
+    const updateMany = jest.fn().mockResolvedValue({ count: 1 });
+    const service = new AuthService(
+      { membership: { findFirst }, session: { updateMany } } as unknown as PrismaService,
+      { AUTH_SESSION_TTL_HOURS: 12, DASHBOARD_BASE_URL: 'http://localhost:5173' },
+      { send: jest.fn() },
+    );
+
+    await expect(service.switchOrganization(current, 'org-b')).resolves.toEqual({
+      userId: 'user-1',
+      email: 'admin@example.test',
+      membershipId: 'membership-2',
+      organizationId: 'org-b',
+      organizationName: 'Organisation B',
+      role: MembershipRole.ADMIN,
+      isPlatformOwner: true,
+    });
+    expect(findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { userId: 'user-1', organizationId: 'org-b', organization: { isActive: true } },
+      }),
+    );
+    expect(updateMany).toHaveBeenCalledWith({
+      where: { id: 'session-1', revokedAt: null },
+      data: { membershipId: 'membership-2' },
+    });
+
+    findFirst.mockResolvedValue(null);
+    await expect(service.switchOrganization(current, 'org-c')).rejects.toThrow('pas accès');
+    expect(updateMany).toHaveBeenCalledTimes(1);
+
+    findFirst.mockResolvedValue({ id: 'membership-2', organization: { name: 'B' } });
+    updateMany.mockResolvedValue({ count: 0 });
+    await expect(service.switchOrganization(current, 'org-b')).rejects.toThrow('Session invalide');
+  });
+
   it('does not disclose or email a password reset for an unknown account', async () => {
     const findUser = jest.fn().mockResolvedValue(null);
     const prisma = {
